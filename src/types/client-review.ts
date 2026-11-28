@@ -130,6 +130,12 @@ export type ReviewItem = {
    */
   proof?: ReviewProof[];
   /**
+   * What the client asked for, each line ticked off by the team at hand-over
+   * (0224). A frozen copy, not ClickUp's live checklist. Lines the team marked
+   * "Ours:" never reach this field. Optional — only hand-over rows carry any.
+   */
+  done_list?: string[];
+  /**
    * When the email carrying this ask actually went out, or null if it never
    * did. It is on the wire because "we did tell you, on the 14th" is the one
    * fact on the log a client cannot reconstruct from anything else on the page.

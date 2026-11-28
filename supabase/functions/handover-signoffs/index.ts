@@ -7,8 +7,9 @@
 // Turns the doer's hand-over into a sign-off draft (0204). For each briefed
 // task that ClickUp says — LIVE, not from the 30-minute sync — is in "send to
 // client":
-//   1. gate it (_shared/handover.ts): a closing comment and proof, or it goes
-//      back to the doer with a comment saying what is missing;
+//   1. gate it (_shared/handover.ts): a closing comment, proof and every
+//      checklist line ticked, or it goes back to the doer with a comment
+//      saying what is missing;
 //   2. copy the proof files into the private signoff-proof bucket;
 //   3. insert a PARKED client_approvals row: off the client's page and off
 //      every clock until someone presses Send on /client-signoffs;
@@ -32,8 +33,10 @@ import {
   bounceComment,
   bounceStatus,
   type CuAttachment,
+  type CuChecklist,
   type CuComment,
   gate,
+  missingPhrase,
   storageName,
 } from "../_shared/handover.ts";
 
@@ -57,6 +60,7 @@ type CuTask = {
   list?: { id?: string };
   assignees?: { id?: number; username?: string }[];
   attachments?: CuAttachment[];
+  checklists?: CuChecklist[];
 };
 
 type Outcome = "drafted" | "bounced" | "skipped";
@@ -97,7 +101,7 @@ async function handOver(sb: SupabaseClient, pat: string, brief: BriefRow): Promi
   const since = last?.[0]?.decided_at ? Date.parse(last[0].decided_at as string) : 0;
 
   const { comments } = await cu<{ comments: CuComment[] }>(pat, `/task/${encodeURIComponent(task.id)}/comment`);
-  const verdict = gate(comments ?? [], task.attachments ?? [], since);
+  const verdict = gate(comments ?? [], task.attachments ?? [], since, task.checklists ?? []);
 
   const doers = task.assignees ?? [];
   const who = doers.length
@@ -120,14 +124,12 @@ async function handOver(sb: SupabaseClient, pat: string, brief: BriefRow): Promi
     }
     await cu(pat, `/task/${encodeURIComponent(task.id)}/comment`, {
       method: "POST",
-      body: JSON.stringify({ comment_text: bounceComment(verdict.missing), notify_all: true }),
+      body: JSON.stringify({ comment_text: bounceComment(verdict.missing, verdict.unticked), notify_all: true }),
     }).catch((e) => console.error("[handover] bounce comment failed:", e instanceof Error ? e.message : e));
     await postChatMessage(
       pat,
       APPROVALS_CHANNEL_ID,
-      `↩️ ${who} — [${taskName}](${taskUrl}) went to "send to client" without ${
-        verdict.missing.map((m) => (m === "comment" ? "a closing comment" : "proof")).join(" or ")
-      }, so it's back with you. The task says what to add.`,
+      `↩️ ${who} — [${taskName}](${taskUrl}) went to "send to client" without ${missingPhrase(verdict.missing)}, so it's back with you. The task says what to add.`,
     );
     return "bounced";
   }
@@ -166,6 +168,7 @@ async function handOver(sb: SupabaseClient, pat: string, brief: BriefRow): Promi
     detail: verdict.comment.text,
     links: verdict.links,
     proof,
+    done_list: verdict.doneList,
     state: "parked",
     handed_over_at: new Date().toISOString(),
     handed_over_by: verdict.comment.author,

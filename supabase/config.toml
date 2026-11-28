@@ -216,3 +216,7 @@ verify_jwt = false
 # Stitch calls it without a Supabase JWT; it checks its own credentials (the STITCH_WAITING_SECRET bearer).
 [functions.stitch-waiting]
 verify_jwt = false
+
+# Called from the SPA with the user's ES256 JWT; it checks the caller is a live team member itself.
+[functions.close-handover]
+verify_jwt = false

@@ -158,8 +158,62 @@ type BriefIn = {
   email_subject?: string;
   email_body?: string;
   sender_email?: string;
+  sender_name?: string;
   gmail_thread_id?: string;
+  waiting_on_client?: boolean;
 };
+
+/**
+ * The person who asked is the person who signs off. A brief that came from an
+ * email makes its sender a contact of that client, so a hand-over has someone
+ * to be sent to without anybody typing them in first.
+ *
+ * Insert-only: an existing contact is never renamed, re-pointed or made
+ * primary by an email arriving (contacts.email is immutable for the reason
+ * ContactsPanel gives: personal review tokens hang off the row). The first
+ * contact a client ever gets becomes primary; after that a primary is a
+ * person's decision. Our own people are never added — a forwarded email's
+ * sender is one of us, not the client. Never throws: a brief must not fail
+ * because its contact could not be saved.
+ */
+async function rememberSender(
+  sb: SupabaseClient,
+  clientId: string,
+  senderEmail: string | undefined,
+  senderName: string | undefined,
+): Promise<{ id: string; name: string | null; email: string; added: boolean } | null> {
+  try {
+    const email = senderEmail ? emailOf(senderEmail) : "";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return null;
+    const { data: staff } = await sb.from("team_members").select("id").ilike("email", email).limit(1);
+    if (staff?.length) return null;
+    const { data: all } = await sb.from("contacts").select("id, full_name, email").eq("client_id", clientId);
+    const hit = (all ?? []).find((c) => String(c.email).toLowerCase() === email);
+    if (hit) return { id: hit.id as string, name: hit.full_name as string | null, email, added: false };
+    const name = displayNameOf(senderName, senderEmail, email);
+    const { data, error } = await sb
+      .from("contacts")
+      .insert({ client_id: clientId, email, full_name: name, is_primary: !(all ?? []).length })
+      .select("id")
+      .single();
+    if (error) {
+      console.error("[conductor-mcp] contact not saved:", error.message);
+      return null;
+    }
+    return { id: data.id as string, name, email, added: true };
+  } catch (e) {
+    console.error("[conductor-mcp] contact not saved:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** A real name from "Jane Doe <jane@acme.co.za>" or the caller's sender_name; never the address's local part. */
+function displayNameOf(senderName: string | undefined, senderHeader: string | undefined, email: string): string | null {
+  const fromHeader = String(senderHeader ?? "").match(/^\s*"?([^"<]+?)"?\s*<[^>]+>\s*$/)?.[1];
+  const name = String(senderName ?? fromHeader ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!name || name.includes("@") || name.toLowerCase() === email.split("@")[0]) return null;
+  return name;
+}
 
 function buildServer(caller: Caller): McpServer {
   const server = new McpServer({ name: "conductor", version: "1.0.0" });
@@ -283,7 +337,11 @@ function buildServer(caller: Caller): McpServer {
       description:
         "Records the brief in Conductor and creates its ClickUp task in one step, so the task's time counts toward the " +
         "client's retainer and its completion can go through sign-off. Idempotent on gmail_thread_id: a thread already " +
-        "briefed returns its existing task. Attach files to the returned task afterwards with ClickUp's own tool.",
+        "briefed returns its existing task. Attach files to the returned task afterwards with ClickUp's own tool. " +
+        "checklist_items is the done-when list: the doer must tick every line before hand-over, and the client is shown " +
+        "the ticked lines on the sign-off. Start a line with \"Ours: \" when it is our own step (a QC check, anything the " +
+        "client did not ask for): it is still held to the tick but never shown to the client. The email's sender is saved " +
+        "as a sign-off contact for the client.",
       inputSchema: z.object({
         client_id: z.string().uuid(),
         task_name: z.string().min(3).max(200),
@@ -298,7 +356,9 @@ function buildServer(caller: Caller): McpServer {
         email_subject: z.string().max(500).optional(),
         email_body: z.string().max(50000).optional().describe("The client's words, kept on the brief"),
         sender_email: z.string().optional(),
+        sender_name: z.string().max(200).optional().describe("The sender's display name from the email, so they are saved as a named sign-off contact"),
         gmail_thread_id: z.string().optional(),
+        waiting_on_client: z.boolean().optional().describe("True when the brief has questions only the client can answer: the task starts in \"waiting on client\" where its list has that status"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -338,7 +398,7 @@ function buildServer(caller: Caller): McpServer {
           briefId = data.id as string;
         }
 
-        const created = await callFn<{ clickup_task_id: string; clickup_task_url: string }>(caller, "create-quick-brief-task", {
+        const task = {
           brief_id: briefId,
           task_name: a.task_name,
           description: a.description,
@@ -350,10 +410,32 @@ function buildServer(caller: Caller): McpServer {
           checklist_items: a.checklist_items ?? [],
           tags: a.tags ?? [],
           briefed_by_member_id: caller.memberId,
-        });
+        };
+        type Created = { clickup_task_id: string; clickup_task_url: string };
+        // A brief with open questions starts with the client, so nobody works
+        // from a guess and the wait is counted as theirs (client_wait_ms).
+        // Lists name their statuses freely: where this one has no such status
+        // ClickUp refuses the create, and the task is made in the list's
+        // default instead. The retry is safe — create-quick-brief-task returns
+        // the existing task if the first call did get through.
+        let created: Created;
+        let waiting = false;
+        if (a.waiting_on_client && a.list_id) {
+          try {
+            created = await callFn<Created>(caller, "create-quick-brief-task", { ...task, status: "waiting on client" });
+            waiting = true;
+          } catch {
+            created = await callFn<Created>(caller, "create-quick-brief-task", task);
+          }
+        } else {
+          created = await callFn<Created>(caller, "create-quick-brief-task", task);
+        }
+        const contact = await rememberSender(sb, a.client_id, a.sender_email, a.sender_name);
         return ok({
           brief_id: briefId,
           ...created,
+          waiting_on_client: waiting,
+          signs_off: contact,
           conductor_url: `${APP_URL}/briefs/view/${briefId}`,
           next: "When the doer finishes, they leave a closing comment, attach the proof and move the task to \"send to client\". Conductor drafts the sign-off from that.",
         });

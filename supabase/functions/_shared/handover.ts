@@ -10,6 +10,10 @@
 //     the item's `detail`, verbatim, which is what the client reads; and
 //   * proof — at least one file on the task, or a link in that comment.
 // Either missing and nothing is drafted: the task goes back to the doer.
+//   * the brief's checklist, fully ticked — the done-when list written at
+//     briefing is the same list checked here and shown to the client, so a
+//     hand-over with an open line is a hand-over of unfinished work. A task
+//     with no checklist passes: there is nothing to hold it to.
 //
 // "Closing" means newer than the last decision on this brief. After the client
 // asks for changes, the comment that explained the first round is not an
@@ -49,9 +53,42 @@ export type CuAttachment = {
 
 export type ClosingComment = { id: string; text: string; author: string; at: number };
 
+/** ClickUp's checklists on a task, as GET /task returns them. */
+export type CuChecklist = {
+  items?: { name?: string | null; resolved?: boolean | null }[] | null;
+};
+
+export type ChecklistLine = { text: string; done: boolean; ours: boolean };
+
+export type Missing = "comment" | "proof" | "checklist";
+
 export type GateResult =
-  | { ok: true; comment: ClosingComment; links: string[]; files: CuAttachment[] }
-  | { ok: false; missing: ("comment" | "proof")[]; comment: ClosingComment | null };
+  | { ok: true; comment: ClosingComment; links: string[]; files: CuAttachment[]; doneList: string[] }
+  | { ok: false; missing: Missing[]; comment: ClosingComment | null; unticked: string[] };
+
+/**
+ * A checklist line we added ourselves — a QC step, something the job needs
+ * that the client never mentioned — is written "Ours: …". It is held to the
+ * same tick as every other line, and it is NEVER shown to the client: the
+ * done list on their page is what they asked for, not our working.
+ */
+const OURS_MARK = /^\s*(?:ours|internal)\s*[:\-–]\s*/i;
+
+export const MAX_DONE_LINES = 30;
+
+/** Every line of every checklist on the task, in order, blanks dropped. */
+export function checklistLines(checklists: CuChecklist[] | null | undefined): ChecklistLine[] {
+  const out: ChecklistLine[] = [];
+  for (const c of checklists ?? []) {
+    for (const i of c.items ?? []) {
+      const raw = String(i?.name ?? "").trim();
+      if (!raw) continue;
+      const ours = OURS_MARK.test(raw);
+      out.push({ text: ours ? raw.replace(OURS_MARK, "").trim() : raw, done: !!i?.resolved, ours });
+    }
+  }
+  return out;
+}
 
 const ms = (v: string | number | null | undefined): number => {
   const n = typeof v === "string" ? Number(v) : v ?? 0;
@@ -114,16 +151,25 @@ export function proofFiles(attachments: CuAttachment[], since: number): CuAttach
     .slice(0, MAX_PROOF_FILES);
 }
 
-export function gate(comments: CuComment[], attachments: CuAttachment[], since: number): GateResult {
+export function gate(
+  comments: CuComment[],
+  attachments: CuAttachment[],
+  since: number,
+  checklists: CuChecklist[] = [],
+): GateResult {
   const comment = closingComment(comments, since);
   const usable = comment && comment.text.length >= MIN_COMMENT_CHARS ? comment : null;
   const links = usable ? linksIn(usable.text).filter((l) => !isInternalLink(l)) : [];
   const files = proofFiles(attachments, since);
-  const missing: ("comment" | "proof")[] = [];
+  const lines = checklistLines(checklists);
+  const unticked = lines.filter((l) => !l.done).map((l) => l.text);
+  const missing: Missing[] = [];
   if (!usable) missing.push("comment");
   if (!files.length && !links.length) missing.push("proof");
-  if (missing.length) return { ok: false, missing, comment };
-  return { ok: true, comment: usable!, links, files };
+  if (unticked.length) missing.push("checklist");
+  if (missing.length) return { ok: false, missing, comment, unticked };
+  const doneList = lines.filter((l) => !l.ours && l.text).map((l) => l.text).slice(0, MAX_DONE_LINES);
+  return { ok: true, comment: usable!, links, files, doneList };
 }
 
 /** Safe storage object name: keeps the extension, drops anything a path would choke on. */
@@ -146,12 +192,26 @@ export function bounceStatus(statuses: { status: string; type?: string; orderind
 }
 
 /** The words a bounced doer reads on their task. */
-export function bounceComment(missing: ("comment" | "proof")[]): string {
+export function bounceComment(missing: Missing[], unticked: string[] = []): string {
   const asks = [
     missing.includes("comment")
       ? `a closing comment (${MIN_COMMENT_CHARS}+ characters) saying what was done, in words the client will read`
       : null,
     missing.includes("proof") ? "the proof: attach the file or screenshot, or put the live link in that comment" : null,
   ].filter(Boolean);
-  return `${CONDUCTOR_MARK}: not sent to the client yet. Before moving this to "send to client", add ${asks.join(" and ")}. Then move it to "send to client" again.`;
+  const shown = unticked.slice(0, 8).map((u) => `"${u}"`).join(", ");
+  const more = unticked.length > 8 ? ` and ${unticked.length - 8} more` : "";
+  const ticks = missing.includes("checklist")
+    ? `${asks.length ? " Also finish" : " Finish"} and tick the checklist line${unticked.length === 1 ? "" : "s"} still open: ${shown}${more}. If a line no longer applies, delete it and say why in your comment.`
+    : "";
+  const add = asks.length ? ` Before moving this to "send to client", add ${asks.join(" and ")}.` : "";
+  return `${CONDUCTOR_MARK}: not sent to the client yet.${add}${ticks} Then move it to "send to client" again.`;
+}
+
+/** The short reason for the Approvals channel ping. */
+export function missingPhrase(missing: Missing[]): string {
+  const parts = missing.map((m) =>
+    m === "comment" ? "a closing comment" : m === "proof" ? "proof" : "every checklist line ticked"
+  );
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts[parts.length - 1]}` : parts[0] ?? "";
 }

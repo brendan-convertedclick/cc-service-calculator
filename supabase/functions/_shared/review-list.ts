@@ -57,6 +57,8 @@ export type ReviewItem = {
   links: string[];
   /** Frozen proof files from a hand-over (0204), as short-lived signed URLs. */
   proof?: ReviewProof[];
+  /** What the client asked for, each line ticked off at hand-over (0224). */
+  done_list?: string[];
   /** When the email carrying this ask went out. Addresses are NOT sent. */
   emailed_at: string | null;
   /** Every time this changed sides. No staff name, no 'parked', ever. */
@@ -192,6 +194,8 @@ export type ApprovalRow = {
   links: string[] | null;
   /** 0204: storage paths in signoff-proof. Paths never cross; signed URLs do. */
   proof?: { name: string; path: string; mime: string; size: number }[] | null;
+  /** 0224: ticked checklist lines, "Ours:" lines already left out by the gate. */
+  done_list?: string[] | null;
   // The joined brief, one named column. See rule 1 at the top of this file.
   // PostgREST returns a to-one embed as an object at runtime but types it as
   // an array, so both shapes are accepted and normalised in toReviewItem.
@@ -289,6 +293,7 @@ export function toReviewItem(
     proof: (row.proof ?? [])
       .filter((p) => signed.has(p.path))
       .map((p) => ({ name: p.name, url: signed.get(p.path)!, is_image: /^image\//.test(p.mime) })),
+    done_list: row.done_list ?? [],
     emailed_at: sentAtOf(row.outbound_emails),
     moves,
     messages,
@@ -316,7 +321,7 @@ export async function signProof(sb: SupabaseClient, rows: ApprovalRow[]): Promis
 }
 
 export const APPROVAL_COLUMNS =
-  "id, item_type, client_title, ask, detail, due_date, weighty, state, decided_at, decided_by_name, agreed_at, agreed_via, owed_by, raised_by, raised_by_name, created_at, client_note, links, proof, briefs(created_at, client_wait_ms, internal_wait_ms, clickup_task_status, completed_at), outbound_emails(sent_at, status)";
+  "id, item_type, client_title, ask, detail, due_date, weighty, state, decided_at, decided_by_name, agreed_at, agreed_via, owed_by, raised_by, raised_by_name, created_at, client_note, links, proof, done_list, briefs(created_at, client_wait_ms, internal_wait_ms, clickup_task_status, completed_at), outbound_emails(sent_at, status)";
 export async function loadReviewList(
   sb: SupabaseClient,
   clientId: string,

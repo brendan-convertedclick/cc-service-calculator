@@ -16,11 +16,17 @@
 // an email pointing at an item the page does not show is worse than an item
 // the page shows that nobody was told about, which the table surfaces as
 // "not sent".
+//
+// Send is optional. useCloseHandover is the other way out of the queue: the
+// work is closed by one of us, the ClickUp task closes with it, and the client
+// is not emailed or asked for anything (close-handover does all three halves,
+// because closing the task needs the PAT).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
 import { errorMessage } from "@/lib/utils";
+import { callEdgeFn } from "@/lib/edge";
 import { buildWorkDoneEmail } from "@/lib/client-email";
 import { fetchStageCounts } from "@/lib/client-stage-counts";
 import { LINK_DAYS, sendOnPersonalLink, type OutboundContact } from "@/lib/client-outbound";
@@ -36,6 +42,8 @@ export type Handover = {
   detail: string;
   links: string[];
   proof: HandoverProof[];
+  /** Ticked checklist lines the client will read (0224). "Ours:" lines are not in it. */
+  done_list: string[];
   handed_over_at: string;
   handed_over_by: string | null;
   clickup_task_id: string | null;
@@ -50,7 +58,7 @@ export function useHandovers() {
       const { data, error } = await supabase
         .from("client_approvals")
         .select(
-          "id, client_id, brief_id, client_title, detail, links, proof, handed_over_at, handed_over_by, clients(name), briefs(clickup_task_id)",
+          "id, client_id, brief_id, client_title, detail, links, proof, done_list, handed_over_at, handed_over_by, clients(name), briefs(clickup_task_id)",
         )
         .eq("state", "parked")
         .not("handed_over_at", "is", null)
@@ -72,6 +80,7 @@ export function useHandovers() {
           detail: row.detail ?? "",
           links: row.links ?? [],
           proof: row.proof ?? [],
+          done_list: row.done_list ?? [],
           handed_over_at: row.handed_over_at,
           handed_over_by: row.handed_over_by,
           clickup_task_id: brief?.clickup_task_id ?? null,
@@ -170,6 +179,27 @@ export function useSendHandover() {
       void qc.invalidateQueries({ queryKey: ["client-signoffs"] });
       void qc.invalidateQueries({ queryKey: ["client-review-preview"] });
       void qc.invalidateQueries({ queryKey: ["client-review-link-counts"] });
+    },
+  });
+}
+
+/**
+ * Close a hand-over without asking the client to sign off. No email, no link.
+ * `task_closed: false` means the record is settled but ClickUp did not follow,
+ * so the task needs closing by hand.
+ */
+export function useCloseHandover() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { handover: Handover; title: string }) =>
+      callEdgeFn<{ ok: true; task_closed: boolean }>("close-handover", {
+        approval_id: input.handover.id,
+        title: input.title,
+      }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: ["client-signoffs"] });
+      void qc.invalidateQueries({ queryKey: ["client-review-preview"] });
     },
   });
 }

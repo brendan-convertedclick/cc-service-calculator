@@ -10,7 +10,7 @@
 // page owns that draft and hands it to both columns, so there is still exactly
 // one box on the screen and no chance of typing into the wrong one.
 
-import { CheckCircle2, CornerUpLeft, ExternalLink, Info } from "lucide-react";
+import { Check, CheckCircle2, CornerUpLeft, ExternalLink, Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { docLinkLabel } from "@/lib/doc-links";
@@ -111,6 +111,21 @@ export function ItemDetail({
                   {docLinkLabel(link)}
                   <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
                 </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {item.done_list && item.done_list.length > 0 ? (
+        <div>
+          {/* The brief's checklist, frozen at hand-over (0224). */}
+          <h2 className="text-title-small text-m-on-surface">What you asked for</h2>
+          <ul className="mt-2 flex flex-col gap-1.5">
+            {item.done_list.map((line, i) => (
+              <li key={`${i}-${line}`} className="flex items-start gap-2 text-body-medium text-m-on-surface">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-m-primary" aria-hidden="true" />
+                <span>{line}</span>
               </li>
             ))}
           </ul>

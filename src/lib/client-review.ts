@@ -501,6 +501,9 @@ function moveLine(move: ReviewMove): string | null {
   }
 }
 
+/** How a decision one of us made is stamped (useSetItemState, close-handover). */
+const OURS_SUFFIX = "(Converted Click)";
+
 /** The line that closes the history. Their decision, in their language. */
 function decisionLine(item: ReviewItem): string {
   const who = item.decided_by_name ?? "Someone there";
@@ -512,6 +515,10 @@ function decisionLine(item: ReviewItem): string {
     return item.raised_by === "client" ? `${who} closed it` : `${who} answered`;
   }
   if (item.item_type === "agreement") return `${who} marked it done`;
+  // Work one of us closed without asking for a sign-off (close-handover, or a
+  // staff override) carries our name. "Approved" there would claim a decision
+  // the client never made, on the page that is their record of what they did.
+  if (who.endsWith(OURS_SUFFIX)) return `${who} closed it`;
   return `${who} approved it`;
 }
 

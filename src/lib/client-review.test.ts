@@ -669,6 +669,18 @@ describe("activityOf", () => {
     expect(events[events.length - 1].summary).toBe("Kate approved it");
   });
 
+  it("never says the client approved work one of us closed", () => {
+    const events = activityOf(
+      item({
+        id: "a",
+        state: "approved",
+        decided_at: "2026-11-28T09:00:00Z",
+        decided_by_name: "Brendan Gunn (Converted Click)",
+      }),
+    );
+    expect(events[events.length - 1].summary).toBe("Brendan Gunn (Converted Click) closed it");
+  });
+
   it("says a question the client raised was closed, not answered", () => {
     // Same fact, same word as the staff panel — see the matching test in
     // client-timeline.test.ts. A question they closed themselves has no
