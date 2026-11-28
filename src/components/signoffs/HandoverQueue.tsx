@@ -5,11 +5,16 @@
 // the proof they attached, who handed it over and when. Send releases it to
 // the client's page and emails the picked contacts; the title is editable
 // because it was drafted from a ClickUp task name.
+//
+// The sign-off email is optional. "Close, no sign-off" settles the work as
+// ours to close and closes the ClickUp task, with no email and no ask. It
+// takes two presses, because it cannot be taken back from this card and it
+// sits beside the button people press all day.
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Check, ExternalLink, Loader2, PackageCheck, Send } from "lucide-react";
+import { Check, CheckCheck, ExternalLink, Loader2, PackageCheck, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -17,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { useClientContacts } from "@/hooks/useContacts";
 import {
   type Handover,
+  useCloseHandover,
   useHandoverProofUrls,
   useHandovers,
   useSendHandover,
@@ -36,7 +42,7 @@ export function HandoverQueue({ clientId }: { clientId?: string | null }) {
           Ready to send · {rows.length}
         </h2>
         <p className="text-body-small text-m-on-surface-variant">
-          Finished work the team handed over with proof. Nothing has gone to the client yet.
+          Finished work the team handed over with proof. Nothing has gone to the client yet. Send it for sign-off, or close it without one.
         </p>
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -52,6 +58,8 @@ function HandoverCard({ handover: h }: { handover: Handover }) {
   const { data: contacts = [], isPending: contactsPending } = useClientContacts(h.client_id);
   const { data: urls } = useHandoverProofUrls(h.proof);
   const send = useSendHandover();
+  const close = useCloseHandover();
+  const [confirmClose, setConfirmClose] = useState(false);
   const [title, setTitle] = useState(h.client_title);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -74,6 +82,23 @@ function HandoverCard({ handover: h }: { handover: Handover }) {
       toast.error(errorMessage(e));
     }
   }
+
+  async function onClose() {
+    if (!confirmClose) {
+      setConfirmClose(true);
+      return;
+    }
+    try {
+      const { task_closed } = await close.mutateAsync({ handover: h, title });
+      if (task_closed) toast.success("Closed. The client was not emailed.");
+      else toast.warning("Closed here, but the ClickUp task did not close. Close it by hand.");
+    } catch (e) {
+      setConfirmClose(false);
+      toast.error(errorMessage(e));
+    }
+  }
+
+  const busy = send.isPending || close.isPending;
 
   const handedOver = new Date(h.handed_over_at).toLocaleString("en-ZA", {
     dateStyle: "medium",
@@ -176,8 +201,8 @@ function HandoverCard({ handover: h }: { handover: Handover }) {
             {h.client_name} has no contacts yet.{" "}
             <Link to={`/clients/${h.client_id}`} className="text-m-primary underline">
               Add the person who signs off
-            </Link>
-            , then send.
+            </Link>{" "}
+            to send it, or close it without a sign-off.
           </p>
         ) : (
           <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -194,14 +219,30 @@ function HandoverCard({ handover: h }: { handover: Handover }) {
         )}
       </div>
 
-      <Button
-        className="self-end"
-        onClick={() => void onSend()}
-        disabled={!title.trim() || !recipients.length || send.isPending}
-      >
-        {send.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Send className="mr-1.5 h-4 w-4" />}
-        Send to client
-      </Button>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {confirmClose ? (
+          <span className="text-body-small text-m-on-surface-variant">
+            Closes the task. The client is not emailed or asked to sign off.
+          </span>
+        ) : null}
+        <Button
+          variant="outline"
+          onClick={() => void onClose()}
+          onBlur={() => setConfirmClose(false)}
+          disabled={!title.trim() || busy}
+        >
+          {close.isPending ? (
+            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+          ) : (
+            <CheckCheck className="mr-1.5 h-4 w-4" />
+          )}
+          {confirmClose ? "Press again to close" : "Close, no sign-off"}
+        </Button>
+        <Button onClick={() => void onSend()} disabled={!title.trim() || !recipients.length || busy}>
+          {send.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Send className="mr-1.5 h-4 w-4" />}
+          Send to client
+        </Button>
+      </div>
     </article>
   );
 }

@@ -7,12 +7,17 @@
 //                        retainer on the next sync-clickup-actuals run.
 //   changes_requested  → their note goes on the task as a comment, and the
 //                        task goes back to in progress for whoever did it.
+//   closed_by_us       → one of us closed it without asking the client to sign
+//                        off (close-handover). Same closed status, and the
+//                        comment says who, so nobody reads it as a client's
+//                        approval.
 //
 // Rows a person drafted by hand (handed_over_at null) are left alone: those
 // predate this flow and their tasks are moved by people.
 //
 // Never throws. It runs after the decision is saved, and a ClickUp outage must
-// not turn a client's approval into an error on their screen.
+// not turn a client's approval into an error on their screen. Resolves true
+// when the task was moved, so a caller with a person watching can say so.
 
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { cuFetch } from "./clickup.ts";
@@ -23,13 +28,13 @@ const CU = "https://api.clickup.com/api/v2";
 export async function closeHandoverLoop(
   sb: SupabaseClient,
   approvalId: string,
-  decision: "approved" | "changes_requested",
+  decision: "approved" | "changes_requested" | "closed_by_us",
   deciderName: string,
   note: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const pat = Deno.env.get("CLICKUP_PAT") ?? "";
-    if (!pat) return;
+    if (!pat) return false;
     const { data } = await sb
       .from("client_approvals")
       .select("handed_over_at, briefs(clickup_task_id)")
@@ -40,7 +45,7 @@ export async function closeHandoverLoop(
       | null;
     const brief = Array.isArray(row?.briefs) ? row?.briefs[0] : row?.briefs;
     const taskId = brief?.clickup_task_id;
-    if (!row?.handed_over_at || !taskId) return;
+    if (!row?.handed_over_at || !taskId) return false;
 
     const headers = { Authorization: pat, "Content-Type": "application/json" };
     const task = await (await cuFetch(`${CU}/task/${encodeURIComponent(taskId)}`, { headers })).json() as {
@@ -52,11 +57,13 @@ export async function closeHandoverLoop(
       }
       : { statuses: [] };
     const statuses = list.statuses ?? [];
-    const target = decision === "approved"
+    const target = decision !== "changes_requested"
       ? statuses.find((s) => s.type === "closed")?.status ?? "complete"
       : bounceStatus(statuses);
 
-    const comment = decision === "approved"
+    const comment = decision === "closed_by_us"
+      ? `${CONDUCTOR_MARK}: ${deciderName} closed this without asking the client to sign off.`
+      : decision === "approved"
       ? `${CONDUCTOR_MARK}: ${deciderName} approved this on their sign-off page.${note ? `\n\n> ${note}` : ""}`
       : `${CONDUCTOR_MARK}: ${deciderName} asked for changes on their sign-off page:\n\n> ${note.split("\n").join("\n> ")}\n\nWhen it's done, leave a new closing comment and move it to "send to client" again.`;
     await cuFetch(`${CU}/task/${encodeURIComponent(taskId)}/comment`, {
@@ -64,14 +71,15 @@ export async function closeHandoverLoop(
       headers,
       body: JSON.stringify({ comment_text: comment, notify_all: decision === "changes_requested" }),
     });
-    if (target) {
-      await cuFetch(`${CU}/task/${encodeURIComponent(taskId)}`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ status: target }),
-      });
-    }
+    if (!target) return false;
+    const moved = await cuFetch(`${CU}/task/${encodeURIComponent(taskId)}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ status: target }),
+    });
+    return moved.ok;
   } catch (e) {
     console.error("[handover-close] failed:", e instanceof Error ? e.message : e);
+    return false;
   }
 }
