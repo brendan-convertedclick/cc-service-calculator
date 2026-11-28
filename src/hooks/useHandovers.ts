@@ -36,6 +36,8 @@ export type Handover = {
   detail: string;
   links: string[];
   proof: HandoverProof[];
+  /** Ticked checklist lines the client will read (0224). "Ours:" lines are not in it. */
+  done_list: string[];
   handed_over_at: string;
   handed_over_by: string | null;
   clickup_task_id: string | null;
@@ -50,7 +52,7 @@ export function useHandovers() {
       const { data, error } = await supabase
         .from("client_approvals")
         .select(
-          "id, client_id, brief_id, client_title, detail, links, proof, handed_over_at, handed_over_by, clients(name), briefs(clickup_task_id)",
+          "id, client_id, brief_id, client_title, detail, links, proof, done_list, handed_over_at, handed_over_by, clients(name), briefs(clickup_task_id)",
         )
         .eq("state", "parked")
         .not("handed_over_at", "is", null)
@@ -72,6 +74,7 @@ export function useHandovers() {
           detail: row.detail ?? "",
           links: row.links ?? [],
           proof: row.proof ?? [],
+          done_list: row.done_list ?? [],
           handed_over_at: row.handed_over_at,
           handed_over_by: row.handed_over_by,
           clickup_task_id: brief?.clickup_task_id ?? null,

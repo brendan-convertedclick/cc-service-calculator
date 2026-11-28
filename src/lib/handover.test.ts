@@ -4,12 +4,14 @@ import { describe, expect, it } from "vitest";
 import {
   bounceComment,
   bounceStatus,
+  checklistLines,
   closingComment,
   CONDUCTOR_MARK,
   gate,
   isInternalLink,
   linksIn,
   MAX_PROOF_FILES,
+  missingPhrase,
   storageName,
 } from "../../supabase/functions/_shared/handover";
 
@@ -116,6 +118,42 @@ describe("bounce", () => {
   it("says what is missing, in the doer's terms", () => {
     expect(bounceComment(["proof"])).toMatch(/attach the file/);
     expect(bounceComment(["proof"])).not.toMatch(/closing comment \(/);
+  });
+  it("names the open checklist lines, and only those, when that is all that is missing", () => {
+    const c = bounceComment(["checklist"], ["Banner removed from the homepage"]);
+    expect(c).toMatch(/"Banner removed from the homepage"/);
+    expect(c).not.toMatch(/closing comment \(/);
+    expect(c).not.toMatch(/attach the file/);
+    expect(missingPhrase(["comment", "checklist"])).toBe("a closing comment or every checklist line ticked");
+  });
+});
+
+describe("the checklist is part of the gate", () => {
+  const list = (...items: [string, boolean][]) => [{ items: items.map(([name, resolved]) => ({ name, resolved })) }];
+  const good = [comment("a", DONE, 100)];
+
+  it("passes a task with no checklist at all", () => {
+    expect(gate(good, [file("f1", 90)], 0)).toMatchObject({ ok: true, doneList: [] });
+    expect(gate(good, [file("f1", 90)], 0, [{ items: [] }])).toMatchObject({ ok: true, doneList: [] });
+  });
+  it("bounces on any open line and names it", () => {
+    const r = gate(good, [file("f1", 90)], 0, list(["Banner removed", true], ["Mobile banner removed", false]));
+    expect(r).toMatchObject({ ok: false, missing: ["checklist"], unticked: ["Mobile banner removed"] });
+  });
+  it("holds our own lines to the tick too", () => {
+    const r = gate(good, [file("f1", 90)], 0, list(["Banner removed", true], ["Ours: QC on mobile", false]));
+    expect(r).toMatchObject({ ok: false, unticked: ["QC on mobile"] });
+  });
+  it("never puts a line marked ours on the client's list", () => {
+    const r = gate(good, [file("f1", 90)], 0, list(["Banner removed", true], ["Ours: QC on mobile", true], ["internal - check with Yas", true]));
+    expect(r).toMatchObject({ ok: true, doneList: ["Banner removed"] });
+  });
+  it("reads every checklist on the task and drops blank lines", () => {
+    const lines = checklistLines([{ items: [{ name: " A ", resolved: true }, { name: "  ", resolved: false }] }, { items: [{ name: "B" }] }, {}]);
+    expect(lines).toEqual([
+      { text: "A", done: true, ours: false },
+      { text: "B", done: false, ours: false },
+    ]);
   });
 });
 

@@ -89,7 +89,7 @@ export type SignoffRow = ReviewItem & {
 // rule 1 — see the header of supabase/functions/client-review. It carries the
 // two clocks and what the status means, never the status text itself.
 const ITEM_COLUMNS =
-  "id, client_id, item_type, client_title, ask, detail, due_date, weighty, state, decided_at, decided_by_name, agreed_at, agreed_via, owed_by, raised_by, raised_by_name, created_at, client_note, links, proof, briefs(created_at, client_wait_ms, internal_wait_ms, clickup_task_status, completed_at), outbound_emails(sent_at, status)";
+  "id, client_id, item_type, client_title, ask, detail, due_date, weighty, state, decided_at, decided_by_name, agreed_at, agreed_via, owed_by, raised_by, raised_by_name, created_at, client_note, links, proof, done_list, briefs(created_at, client_wait_ms, internal_wait_ms, clickup_task_status, completed_at), outbound_emails(sent_at, status)";
 
 /**
  * The evidence behind one decision (0142). Staff-only — none of it crosses to
@@ -373,6 +373,7 @@ export function useClientReviewPreview(clientId: string | undefined) {
         proof: ((r as { proof?: { name: string; path: string; mime: string }[] | null }).proof ?? [])
           .filter((p) => signed.has(p.path))
           .map((p) => ({ name: p.name, url: signed.get(p.path)!, is_image: /^image\//.test(p.mime) })),
+        done_list: (r as { done_list?: string[] | null }).done_list ?? [],
         emailed_at: sentAtOf(r.outbound_emails),
         // 'parked' is dropped HERE and not in the panel, exactly as the edge
         // function drops it: parked is a staff-only state (0148) and its name

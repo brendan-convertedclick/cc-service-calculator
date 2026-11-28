@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { ExternalLink, Loader2, PackageCheck, Send } from "lucide-react";
+import { Check, ExternalLink, Loader2, PackageCheck, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -113,6 +113,22 @@ function HandoverCard({ handover: h }: { handover: Handover }) {
           {h.detail}
         </p>
       </div>
+
+      {h.done_list.length ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-label-medium text-m-on-surface-variant">
+            Ticked off on the task (the client sees this list)
+          </span>
+          <ul className="flex flex-col gap-1 rounded-md bg-m-surface-container px-3 py-2 text-body-medium text-m-on-surface">
+            {h.done_list.map((line, i) => (
+              <li key={`${i}-${line}`} className="flex items-start gap-2">
+                <Check className="mt-0.5 h-4 w-4 shrink-0 text-m-primary" aria-hidden="true" />
+                <span>{line}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {h.proof.length || h.links.length ? (
         <ul className="flex flex-wrap gap-2">

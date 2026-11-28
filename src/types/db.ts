@@ -1194,6 +1194,7 @@ export type Database = {
           handed_over_at: string | null
           handed_over_by: string | null
           proof: Json
+          done_list: string[]
           outbound_email_id: string | null
           owed_by: string
           raised_by: string
@@ -1228,6 +1229,7 @@ export type Database = {
           handed_over_at?: string | null
           handed_over_by?: string | null
           proof?: Json
+          done_list?: string[]
           outbound_email_id?: string | null
           owed_by?: string
           raised_by?: string
@@ -1262,6 +1264,7 @@ export type Database = {
           handed_over_at?: string | null
           handed_over_by?: string | null
           proof?: Json
+          done_list?: string[]
           outbound_email_id?: string | null
           owed_by?: string
           raised_by?: string
