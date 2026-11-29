@@ -10,8 +10,10 @@ import { Login } from "@/pages/Login";
 import { StitchSignIn } from "@/pages/StitchSignIn";
 import { SignoffsStitchSignIn } from "@/pages/SignoffsStitchSignIn";
 import { OAuthConsent } from "@/pages/OAuthConsent";
-import { DashboardPage } from "@/pages/DashboardPage";
-import { StaffBriefForm } from "@/pages/StaffBriefForm";
+// Lazy like every other page: a client opening /review/:token must not
+// download the staff dashboard and brief form before their own page renders.
+const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const StaffBriefForm = lazy(() => import("@/pages/StaffBriefForm").then((m) => ({ default: m.StaffBriefForm })));
 
 const ServicesList = lazy(() =>
   import("@/pages/ServicesList").then((m) => ({ default: m.ServicesList })),

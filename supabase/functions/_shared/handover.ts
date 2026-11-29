@@ -142,6 +142,17 @@ export function isInternalLink(url: string): boolean {
   }
 }
 
+/** True for an https address on ClickUp's own domains: the only hosts the ClickUp PAT may be sent to. */
+export function isClickupFileHost(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    return u.protocol === "https:" && (/(^|\.)clickup\.com$/.test(host) || /(^|\.)clickup-attachments\.com$/.test(host));
+  } catch {
+    return false;
+  }
+}
+
 /** The files worth copying: newer than `since`, not too big, at most MAX_PROOF_FILES, newest first. */
 export function proofFiles(attachments: CuAttachment[], since: number): CuAttachment[] {
   return attachments

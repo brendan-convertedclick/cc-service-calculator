@@ -13,7 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn, formatHours } from "@/lib/utils";
-import { initials } from "@/components/systems/SystemBlockNode";
+import { initials } from "@/lib/initials";
 import type { TeamMember } from "@/hooks/useTeam";
 import type { BoardSchool } from "@/hooks/usePipelineBoard";
 import { YearComb } from "@/components/pipeline/YearComb";

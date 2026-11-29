@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import { IconRail } from "@/components/nav/IconRail";
 import { NavOverlay } from "@/components/nav/NavOverlay";
@@ -7,10 +7,13 @@ import { useNavOpen } from "@/hooks/useNavOpen";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useCurrentRole } from "@/hooks/useCurrentRole";
 import { navEntriesFor } from "@/components/nav/navItems";
-import { SpeedBriefSheet } from "@/components/SpeedBriefSheet";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 
+// The New-brief sheet is a form with its own selects and queries, opened from
+// one button. It loads the first time that button is pressed rather than with
+// every page.
+const SpeedBriefSheet = lazy(() => import("@/components/SpeedBriefSheet").then((m) => ({ default: m.SpeedBriefSheet })));
 
 export function AppShell() {
   const [navOpen, toggleNav] = useNavOpen();
@@ -75,7 +78,11 @@ export function AppShell() {
           <Outlet />
         </div>
       </main>
-      {canBrief && <SpeedBriefSheet key={briefKey} open={briefOpen} onOpenChange={setBriefOpen} />}
+      {canBrief && briefKey > 0 && (
+        <Suspense fallback={null}>
+          <SpeedBriefSheet key={briefKey} open={briefOpen} onOpenChange={setBriefOpen} />
+        </Suspense>
+      )}
     </div>
   );
 }

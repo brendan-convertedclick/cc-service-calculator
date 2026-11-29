@@ -8,6 +8,7 @@ import {
   closingComment,
   CONDUCTOR_MARK,
   gate,
+  isClickupFileHost,
   isInternalLink,
   linksIn,
   MAX_PROOF_FILES,
@@ -160,5 +161,17 @@ describe("the checklist is part of the gate", () => {
 describe("storageName", () => {
   it("keeps the extension and strips path characters", () => {
     expect(storageName("../Hero banner (final).png", 0)).toBe("01-Hero-banner-final.png");
+  });
+});
+
+describe("isClickupFileHost", () => {
+  it("allows only https on ClickUp's own domains, so the PAT never leaves ClickUp", () => {
+    expect(isClickupFileHost("https://t123.p.clickup-attachments.com/t123/abc/shot.png")).toBe(true);
+    expect(isClickupFileHost("https://attachments.clickup.com/x.png")).toBe(true);
+    expect(isClickupFileHost("http://t123.p.clickup-attachments.com/x.png")).toBe(false);
+    expect(isClickupFileHost("https://drive.google.com/file/d/1")).toBe(false);
+    expect(isClickupFileHost("https://clickup.com.evil.example/x.png")).toBe(false);
+    expect(isClickupFileHost("https://evilclickup.com/x.png")).toBe(false);
+    expect(isClickupFileHost("not a url")).toBe(false);
   });
 });

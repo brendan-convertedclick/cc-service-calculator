@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { ClientListPicker } from "@/components/staff/ClientListPicker";
 import { HOUR_PRESETS } from "@/lib/sprint-points";
 import { checklistFromSteps, pointsFromSteps, NO_WORKFLOW } from "@/components/systems/WorkflowSelect";
-import { initials } from "@/components/systems/SystemBlockNode";
+import { initials } from "@/lib/initials";
 import { useAuth } from "@/context/AuthContext";
 import { useClients } from "@/hooks/useClients";
 import { memberColors, useTeam } from "@/hooks/useTeam";

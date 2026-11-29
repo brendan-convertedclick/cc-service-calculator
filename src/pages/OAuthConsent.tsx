@@ -21,7 +21,26 @@ import { supabase } from "@/lib/supabase";
 import { clearOAuthReturn, rememberOAuthReturn } from "@/lib/oauth-return";
 import { errorMessage } from "@/lib/utils";
 
-type Details = { authorization_id: string; client: { name: string; uri: string }; user: { email: string } };
+type Details = {
+  authorization_id: string;
+  redirect_uri?: string;
+  client: { name: string; uri: string };
+  user: { email: string };
+};
+
+// Anyone can register an OAuth client with Supabase Auth and call it
+// "Claude", so the name on this screen proves nothing. Where the sign-in is
+// sent afterwards does: that host receives the code that becomes access to
+// Conductor as this person. These are the hosts the team actually connects.
+const KNOWN_HOSTS = /(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/i;
+
+function hostOf(uri: string | undefined): string {
+  try {
+    return uri ? new URL(uri).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
 
 export function OAuthConsent() {
   const { session, loading } = useAuth();
@@ -54,6 +73,9 @@ export function OAuthConsent() {
       live = false;
     };
   }, [session, authorizationId]);
+
+  const sendsTo = hostOf(details?.redirect_uri);
+  const unknownHost = !!details && !KNOWN_HOSTS.test(sendsTo);
 
   if (loading) return <Shell><Loader2 className="h-5 w-5 animate-spin text-m-on-surface-variant" /></Shell>;
 
@@ -109,8 +131,14 @@ export function OAuthConsent() {
                 <li>It cannot send anything to a client. Sign-offs still wait for Send.</li>
               </ul>
               <p className="text-body-small text-m-on-surface-variant">
+                Afterwards you go back to <span className="font-medium text-m-on-surface">{sendsTo || "an unknown address"}</span>.
                 You can disconnect it at any time from the app's connector settings.
               </p>
+              {unknownHost ? (
+                <p className="rounded-md bg-m-error-container p-3 text-body-small text-m-on-error-container">
+                  This is not claude.ai. Only allow it if you set this connection up yourself and know {sendsTo || "this address"}.
+                </p>
+              ) : null}
             </>
           ) : null}
           {error && <p className="text-body-small text-destructive">{error}</p>}
