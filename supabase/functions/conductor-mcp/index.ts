@@ -227,18 +227,24 @@ function buildServer(caller: Caller): McpServer {
         "Everything Conductor knows that should shape a brief from a client email: the client (matched from the sender), " +
         "who signs things off, this month's retainer hours, open and recently finished work, the ClickUp lists, work streams " +
         "and tags to brief into, and the team with their departments and skills. Call this before drafting a brief. " +
-        "Pass client_id instead of sender_email when the client is already known.",
+        "Pass client_id instead of sender_email when the client is already known, or clickup_folder_id when the brief " +
+        "did not come from an email and only the client's ClickUp folder is known.",
       inputSchema: z.object({
         sender_email: z.string().optional().describe("The email's From, e.g. \"Jane <jane@acme.co.za>\""),
         client_id: z.string().uuid().optional().describe("Skip sender matching when you already know the client"),
+        clickup_folder_id: z.string().max(64).optional().describe("The client's ClickUp folder, for a brief with no sender to match"),
         gmail_thread_id: z.string().optional().describe("If this thread was already briefed, the existing brief is returned"),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ sender_email, client_id, gmail_thread_id }: { sender_email?: string; client_id?: string; gmail_thread_id?: string }) => {
+    async (
+      { sender_email, client_id, clickup_folder_id, gmail_thread_id }: { sender_email?: string; client_id?: string; clickup_folder_id?: string; gmail_thread_id?: string },
+    ) => {
       try {
         const client = client_id
           ? one((await sb.from("clients").select("id, name, clickup_folder_id").eq("id", client_id).limit(1)).data)
+          : clickup_folder_id
+          ? one((await sb.from("clients").select("id, name, clickup_folder_id").eq("clickup_folder_id", clickup_folder_id).is("archived_at", null).order("created_at").limit(1)).data)
           : sender_email
           ? await findClient(sb, sender_email)
           : null;
@@ -262,7 +268,9 @@ function buildServer(caller: Caller): McpServer {
         if (!client) {
           return ok({
             client: null,
-            note: "No client matched this sender. Ask which client it is, then call again with client_id.",
+            note: clickup_folder_id
+              ? "No client in Conductor uses this ClickUp folder."
+              : "No client matched this sender. Ask which client it is, then call again with client_id.",
             already_briefed: existing,
             team: (team ?? []).map((t) => ({ id: t.id, name: t.full_name, department: one(t.department as never)?.["name"] ?? null, skills: t.skills })),
           });
