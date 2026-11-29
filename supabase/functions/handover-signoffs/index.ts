@@ -36,6 +36,7 @@ import {
   type CuChecklist,
   type CuComment,
   gate,
+  isClickupFileHost,
   missingPhrase,
   storageName,
 } from "../_shared/handover.ts";
@@ -139,6 +140,10 @@ async function handOver(sb: SupabaseClient, pat: string, brief: BriefRow): Promi
   const proof: { name: string; path: string; mime: string; size: number }[] = [];
   for (const [i, a] of verdict.files.entries()) {
     try {
+      // The PAT goes only to ClickUp's own hosts. An attachment's url is
+      // whatever ClickUp recorded, and a link-type attachment can point
+      // anywhere: sending the token there would hand it to that site.
+      if (!isClickupFileHost(a.url!)) throw new Error("not a ClickUp-hosted file");
       const res = await fetch(a.url!, { headers: { Authorization: pat } });
       if (!res.ok) throw new Error(`download ${res.status}`);
       const blob = await res.blob();

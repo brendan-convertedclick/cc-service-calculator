@@ -26,7 +26,7 @@ import {
   useStepProcedures,
   type AttachedProcedure,
 } from "@/hooks/useStepProcedures";
-import { initials } from "./SystemBlockNode";
+import { initials } from "@/lib/initials";
 import { VerbSelect } from "./VerbSelect";
 import type { Database } from "@/types/db";
 

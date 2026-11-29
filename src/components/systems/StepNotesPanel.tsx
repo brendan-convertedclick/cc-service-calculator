@@ -29,7 +29,7 @@ import {
 } from "@/hooks/useStepNotes";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { memberColors } from "@/hooks/useTeam";
-import { initials } from "@/components/systems/SystemBlockNode";
+import { initials } from "@/lib/initials";
 import { groupProcedure } from "@/lib/procedure-shape";
 import { cn, errorMessage } from "@/lib/utils";
 import type { Database } from "@/types/db";

@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { useCreateStep, useDeleteStep, useUpdateStep } from "@/hooks/useProcessSteps";
 import type { Database } from "@/types/db";
+import { initials } from "@/lib/initials";
 
 type Step = Database["public"]["Tables"]["process_steps"]["Row"];
 type DeptRow = Database["public"]["Tables"]["departments"]["Row"];
@@ -56,13 +57,6 @@ export type BlockNodeData = {
 };
 export type BlockNodeType = Node<BlockNodeData, "block">;
 
-export function initials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  const first = parts[0][0] ?? "";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] ?? "" : "";
-  return (first + last).toUpperCase();
-}
 
 export function SystemBlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   const { step, department, owner, subSteps, dimmed, ownerColor, onAvatarClick, onSelectSubStep,

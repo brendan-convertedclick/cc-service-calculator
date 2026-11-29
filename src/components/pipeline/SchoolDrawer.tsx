@@ -35,7 +35,7 @@ import { cn, errorMessage } from "@/lib/utils";
 import { todayISO } from "@/lib/dates";
 import { currentMonthNo as computeCurrentMonthNo, monthProgress, type MonthLike } from "@/lib/pipeline-move";
 import { sixWeekBreach } from "@/lib/pipeline-year";
-import { initials } from "@/components/systems/SystemBlockNode";
+import { initials } from "@/lib/initials";
 import { memberColors, useTeam, type TeamMember } from "@/hooks/useTeam";
 import { useServices } from "@/hooks/useServices";
 import { useSetAccountOwner } from "@/hooks/usePipelineBoard";

@@ -101,6 +101,33 @@ async function callFn<T>(caller: Caller, name: string, body: unknown): Promise<T
   return parsed as T;
 }
 
+type ClickupLists = {
+  lists: { id: string; name: string; work_stream: string | null }[];
+  work_stream_options: { id: string; name: string }[];
+  tags: string[];
+  error?: string;
+};
+
+// A client's ClickUp lists, work streams and tags change rarely, and fetching
+// them is the slowest part of get-brief-context (one ClickUp call per list,
+// four at a time, plus fields and tags). Kept per client for a few minutes in
+// the warm isolate; a failure is never kept.
+const LISTS_TTL_MS = 5 * 60_000;
+const listsCache = new Map<string, { at: number; value: ClickupLists }>();
+
+async function clickupListsFor(caller: Caller, clientId: string): Promise<ClickupLists> {
+  const hit = listsCache.get(clientId);
+  if (hit && Date.now() - hit.at < LISTS_TTL_MS) return hit.value;
+  try {
+    const value = await callFn<ClickupLists>(caller, "list-client-clickup-lists", { client_id: clientId });
+    if (listsCache.size > 200) listsCache.clear();
+    listsCache.set(clientId, { at: Date.now(), value });
+    return value;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e), lists: [], work_stream_options: [], tags: [] };
+  }
+}
+
 type Client = { id: string; name: string; clickup_folder_id: string | null };
 
 async function findClient(sb: SupabaseClient, sender: string) {
@@ -241,6 +268,12 @@ function buildServer(caller: Caller): McpServer {
       { sender_email, client_id, clickup_folder_id, gmail_thread_id }: { sender_email?: string; client_id?: string; clickup_folder_id?: string; gmail_thread_id?: string },
     ) => {
       try {
+        // The team does not depend on which client this is: ask for it alongside.
+        const teamQ = sb
+          .from("team_members")
+          .select("id, full_name, skills, clickup_user_id, department:departments!team_members_primary_department_id_fkey(name, clickup_work_stream)")
+          .is("archived_at", null)
+          .order("full_name");
         const client = client_id
           ? one((await sb.from("clients").select("id, name, clickup_folder_id").eq("id", client_id).limit(1)).data)
           : clickup_folder_id
@@ -259,11 +292,7 @@ function buildServer(caller: Caller): McpServer {
           )
           : null;
 
-        const { data: team } = await sb
-          .from("team_members")
-          .select("id, full_name, skills, clickup_user_id, department:departments!team_members_primary_department_id_fkey(name, clickup_work_stream)")
-          .is("archived_at", null)
-          .order("full_name");
+        const { data: team } = await teamQ;
 
         if (!client) {
           return ok({
@@ -296,11 +325,7 @@ function buildServer(caller: Caller): McpServer {
             .order("completed_at", { ascending: false })
             .limit(5),
           sb.from("client_approvals").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("state", "pending").eq("owed_by", "client"),
-          callFn<{ lists: { id: string; name: string; work_stream: string | null }[]; work_stream_options: { id: string; name: string }[]; tags: string[] }>(
-            caller,
-            "list-client-clickup-lists",
-            { client_id: client.id },
-          ).catch((e) => ({ error: e instanceof Error ? e.message : String(e), lists: [], work_stream_options: [], tags: [] })),
+          clickupListsFor(caller, client.id),
         ]);
 
         return ok({
@@ -321,7 +346,7 @@ function buildServer(caller: Caller): McpServer {
             lists: lists.lists.map((l) => ({ id: l.id, name: l.name, work_stream: l.work_stream })),
             work_streams: lists.work_stream_options.map((o) => o.name),
             tags: lists.tags,
-            ...("error" in lists ? { error: lists.error } : {}),
+            ...(lists.error ? { error: lists.error } : {}),
           },
           team: (team ?? []).map((t) => ({
             id: t.id,
@@ -570,21 +595,48 @@ function buildServer(caller: Caller): McpServer {
   return server;
 }
 
+// A warm isolate serves many calls in a row (Brief Team asks for context on
+// every email it opens), and each one used to pay two network round trips to
+// prove who it was. A verified caller is kept for AUTH_TTL_MS, keyed by a hash
+// of the token so the token itself is never held as a key. Short on purpose:
+// a removed team member or a revoked session stops working within a minute.
+const AUTH_TTL_MS = 60_000;
+const authCache = new Map<string, { at: number; memberId: string; name: string }>();
+
+async function tokenKey(token: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function authenticate(req: Request): Promise<Caller | Response> {
   const auth = req.headers.get("Authorization") ?? "";
   const token = auth.replace(/^Bearer\s+/i, "");
   if (!token || token === auth) return unauthorized("Sign in to Conductor to use this connector.");
   const sb = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: `Bearer ${token}` } } });
+  const key = await tokenKey(token);
+  const hit = authCache.get(key);
+  if (hit && Date.now() - hit.at < AUTH_TTL_MS) {
+    return { sb, auth: `Bearer ${token}`, memberId: hit.memberId, name: hit.name };
+  }
   const { data, error } = await sb.auth.getUser(token);
   if (error || !data.user) return unauthorized("That sign-in has expired. Sign in to Conductor again.");
-  const { data: member } = await sb
-    .from("team_members")
-    .select("id, full_name")
-    .or(`auth_user_id.eq.${data.user.id}${data.user.email ? `,email.eq.${data.user.email}` : ""}`)
-    .is("archived_at", null)
-    .limit(1);
-  if (!member?.[0]) return jsonRes({ error: "forbidden", error_description: "This connector is for the Converted Click team." }, 403);
-  return { sb, auth: `Bearer ${token}`, memberId: member[0].id as string, name: member[0].full_name as string };
+  // The linked account first. The email is a fallback for a team member whose
+  // auth_user_id was never set, and only for an address Supabase has
+  // confirmed: an unconfirmed sign-up claiming a colleague's address must not
+  // pass as them. Two plain .eq() filters, never an interpolated .or(): an
+  // address is user-supplied text and PostgREST filter syntax is not escaped.
+  const byId = await sb.from("team_members").select("id, full_name").eq("auth_user_id", data.user.id).is("archived_at", null).limit(1);
+  let member = byId.data?.[0];
+  const email = (data.user.email ?? "").toLowerCase();
+  if (!member && email && data.user.email_confirmed_at) {
+    const byEmail = await sb.from("team_members").select("id, full_name").eq("email", email).is("archived_at", null).limit(1);
+    member = byEmail.data?.[0];
+  }
+  if (!member) return jsonRes({ error: "forbidden", error_description: "This connector is for the Converted Click team." }, 403);
+  const caller = { memberId: member.id as string, name: member.full_name as string };
+  if (authCache.size > 200) authCache.clear();
+  authCache.set(key, { at: Date.now(), ...caller });
+  return { sb, auth: `Bearer ${token}`, ...caller };
 }
 
 Deno.serve(async (req: Request) => {

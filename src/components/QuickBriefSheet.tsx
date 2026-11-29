@@ -21,7 +21,7 @@ import {
   WorkflowSelect,
 } from "@/components/systems/WorkflowSelect";
 import { memberColors, useTeam } from "@/hooks/useTeam";
-import { initials } from "@/components/systems/SystemBlockNode";
+import { initials } from "@/lib/initials";
 import { supabase } from "@/lib/supabase";
 import { useDepartments } from "@/hooks/useDepartments";
 import { useRetainers, billableRetainersFor } from "@/hooks/useRetainers";
