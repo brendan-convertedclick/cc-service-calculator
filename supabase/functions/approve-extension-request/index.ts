@@ -24,8 +24,9 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { cors, json } from "../_shared/helpers.ts";
-import { createUserClient } from "../_shared/supabase-client.ts";
+import { createServiceRoleClient, createUserClient } from "../_shared/supabase-client.ts";
 import {
+  approverKind,
   decideApprovalAction,
   type ExtensionStatus,
   type ExtensionTier,
@@ -112,6 +113,14 @@ Deno.serve(async (req: Request) => {
 
     const decision = decideApprovalAction(row, caller);
     if (decision.action === "denied") return json({ error: decision.reason }, 403);
+    // A requester finalising their own row gets exactly what they asked for,
+    // and the decision is recorded against nobody. Staff have no UPDATE policy
+    // here, so the outcome is written as the service role, past the gate.
+    const manager = approverKind(row.requester_id, caller) === "manager";
+    if (!manager && override !== undefined) {
+      return json({ error: "Only an admin or owner can change the time" }, 403);
+    }
+    const writer = manager ? supabase : createServiceRoleClient();
     if (decision.action === "already_approved") {
       return json({
         clickup_subtask_id: row.clickup_subtask_id,
@@ -251,11 +260,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { data: finalised, error: updateErr } = await supabase
+    const { data: finalised, error: updateErr } = await writer
       .from("extension_requests")
       .update({
         status: "approved",
-        approver_id: caller.id,
+        approver_id: manager ? caller.id : null,
         approved_at: new Date().toISOString(),
         approved_extra_points: trimmed ? extra : null,
       })

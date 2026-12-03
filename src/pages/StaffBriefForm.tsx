@@ -17,7 +17,7 @@ import { MyBudgetsCard } from "@/components/staff/MyBudgetsCard";
  * Four tabs:
  *   - New brief          — Phase 1
  *   - Extension request  — Phase 2
- *   - Request Revision   — new DFT/REV-stage task, admin-approved
+ *   - Request Revision   — new DFT/REV-stage task, created on submit
  *   - Internal meeting   — schedule + manage internal meetings (Google
  *     Calendar + ClickUp overhead task)
  *

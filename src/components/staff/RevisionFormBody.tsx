@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { callEdgeFn } from "@/lib/edge";
+import { selfApprove } from "@/lib/self-approve";
 import { errorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -24,7 +25,7 @@ type CuTaskOption = { id: string; name: string; list_name: string };
 
 /**
  * Request a new revision-stage task (same base name, new DFT/REV suffix) for
- * an existing open task. Always needs admin approval — see
+ * an existing open task. Approves itself on submit — see
  * approve-revision-request.
  */
 export function RevisionFormBody() {
@@ -101,12 +102,12 @@ export function RevisionFormBody() {
         toast.error(`Submit failed: ${error.message}`);
         return;
       }
-      toast.success("Submitted · awaiting admin approval.");
-      // Fire-and-forget: ping admins in ClickUp chat + email. Never blocks
-      // the submit — the request is already saved either way.
-      callEdgeFn("notify-revision-request", {
-        revision_request_id: (inserted as { id: string }).id,
-      }).catch(() => {});
+      const revision_request_id = (inserted as { id: string }).id;
+      await selfApprove(
+        () => callEdgeFn("approve-revision-request", { revision_request_id }),
+        "Approved. The new ClickUp task is created.",
+        () => callEdgeFn("notify-revision-request", { revision_request_id }),
+      );
       setRevisionSuffix("");
       setHours("");
     } finally {
