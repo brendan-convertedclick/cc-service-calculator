@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { decideApprovalAction, statusAfterInfoResponse } from "./extension-logic.ts";
+import { approverKind, decideApprovalAction, statusAfterInfoResponse } from "./extension-logic.ts";
 
 const STAFF = { id: "staff-1", role: "staff" as const };
 const ADMIN = { id: "admin-1", role: "admin" as const };
@@ -31,7 +31,7 @@ Deno.test("admin cannot finalise a promoted owner-leg row", () => {
 });
 
 Deno.test("staff cannot approve anything queued for a human", () => {
-  assertEquals(decideApprovalAction(row("admin", "pending_admin"), STAFF).action, "denied");
+  assertEquals(decideApprovalAction(row("admin", "pending_admin"), STAFF, false).action, "denied");
   assertEquals(decideApprovalAction(row("owner", "pending_owner"), STAFF).action, "denied");
 });
 
@@ -56,4 +56,17 @@ Deno.test("info response returns to the leg that still owes a decision", () => {
     statusAfterInfoResponse({ admin_approved_at: "2026-07-29T10:00:00Z" }),
     "pending_owner",
   );
+});
+
+Deno.test("auto-approval lets a requester finalise their own fresh request only", () => {
+  const own = { ...STAFF };
+  const other = { id: "staff-2", role: "staff" as const };
+  assertEquals(decideApprovalAction(row("owner", "pending_admin"), own, true), { action: "execute" });
+  assertEquals(decideApprovalAction(row("owner", "pending_admin"), other, true).action, "denied");
+  assertEquals(decideApprovalAction(row("owner", "pending_owner"), own, true).action, "denied");
+  assertEquals(decideApprovalAction(row("admin", "needs_info"), own, true).action, "denied");
+  assertEquals(approverKind("staff-1", own, true), "self");
+  assertEquals(approverKind("staff-1", own, false), null);
+  assertEquals(approverKind("staff-1", other, true), null);
+  assertEquals(approverKind("staff-1", ADMIN, false), "manager");
 });

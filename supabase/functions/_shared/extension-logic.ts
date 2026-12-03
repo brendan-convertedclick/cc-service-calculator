@@ -11,6 +11,25 @@
 // `status` — not `tier` — is the single authority on who acts next. `tier`
 // only says whether an owner leg exists at all.
 
+/**
+ * Staff requests (briefs, revisions, extensions) approve themselves on submit.
+ * Interim, 2026-12-03, until the request system is reworked. Set to false and
+ * redeploy approve-staff-brief, approve-revision-request and
+ * approve-extension-request to put Lisa and the owner back in the loop: the
+ * forms fall back to notifying them when the self-approval is refused.
+ */
+export const AUTO_APPROVE_REQUESTS: boolean = true;
+
+/** May this caller finalise this request: a manager, or its own requester while auto-approval is on. */
+export function approverKind(
+  requesterId: string,
+  caller: { id: string; role: string },
+  autoApprove = AUTO_APPROVE_REQUESTS,
+): "manager" | "self" | null {
+  if (caller.role === "admin" || caller.role === "owner") return "manager";
+  return autoApprove && requesterId === caller.id ? "self" : null;
+}
+
 export type ExtensionTier = "auto" | "admin" | "owner";
 export type ExtensionStatus =
   | "auto_approved"
@@ -33,6 +52,7 @@ export type ApprovalAction =
 export function decideApprovalAction(
   row: { tier: ExtensionTier; status: ExtensionStatus; requester_id: string },
   caller: { id: string; role: MemberRole },
+  autoApprove = AUTO_APPROVE_REQUESTS,
 ): ApprovalAction {
   if (row.status === "approved") return { action: "already_approved" };
   if (row.status === "rejected") return { action: "denied", reason: "Extension already rejected" };
@@ -50,6 +70,7 @@ export function decideApprovalAction(
   }
 
   if (row.status === "pending_admin") {
+    if (autoApprove && row.requester_id === caller.id) return { action: "execute" };
     if (caller.role !== "admin" && caller.role !== "owner") {
       return { action: "denied", reason: "Admin or owner role required" };
     }

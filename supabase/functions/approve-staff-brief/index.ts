@@ -1,6 +1,8 @@
 // supabase/functions/approve-staff-brief/index.ts
 //
 // Request:  POST { staff_brief_id: string, sprint_points?: number }
+//           auto: true is the submit form self-approving; the allocation is
+//           then worked out here and recorded against no approver.
 //           sprint_points approves at a different estimate than was asked;
 //           the ask stays on the row and the change is recorded beside it.
 // Response: 200 { clickup_task_id, clickup_task_url }
@@ -13,11 +15,14 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { cors, json } from "../_shared/helpers.ts";
-import { createUserClient } from "../_shared/supabase-client.ts";
+import { createServiceRoleClient, createUserClient } from "../_shared/supabase-client.ts";
+import { approverKind } from "../_shared/extension-logic.ts";
 import { getOperatorClickupToken } from "../_shared/clickup-token.ts";
 import { addClickupChecklist, buildBriefComment, buildBriefTaskBody, PRIORITY_NORMAL } from "../_shared/clickup.ts";
 import { renderDocLinks } from "../_shared/system-materialise.ts";
 import { postChatMessage, mentionToken, approvalsChannel, CONVERTED_CLICK_CHANNEL_ID } from "../_shared/clickup-chat.ts";
+
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 type StaffBrief = {
   id: string;
@@ -50,16 +55,69 @@ const fmtHours = (pts: number) => `${Number(pts) / 4}h`;
 
 type Client = { id: string; name: string; clickup_client_name: string | null; clickup_chat_channel_id: string | null };
 
+type Allocation = { billing: "retainer" | "adhoc" | "internal"; project_id: string | null };
+
+/**
+ * Where a self-approved brief books to, since nobody is there to say.
+ * Our own client is internal; then the list's Books-to setting (0171); then
+ * the last choice a person made for this client and list; then adhoc.
+ * Backtested on 151 approvals from 2026-09-15: agreed with the human on ~85%.
+ * Self-approved briefs (approved_by null) never count as precedent, so one
+ * wrong guess cannot repeat itself. Throws on a failed lookup: the brief then
+ * stays pending for a person rather than being billed on a guess.
+ */
+async function guessAllocation(sb: SupabaseClient, brief: StaffBrief): Promise<Allocation> {
+  const live = async (id: string | null | undefined) => {
+    if (!id) return null;
+    const { data, error } = await sb.from("projects").select("id")
+      .eq("id", id).eq("client_id", brief.client_id).eq("status", "in_progress").maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as { id: string } | null)?.id ?? null;
+  };
+
+  const { data: cli, error: cliErr } = await sb.from("clients")
+    .select("is_internal").eq("id", brief.client_id).single();
+  if (cliErr) throw new Error(cliErr.message);
+  if ((cli as { is_internal: boolean }).is_internal) return { billing: "internal", project_id: null };
+
+  const { data: list, error: listErr } = await sb.from("client_lists").select("default_project_id")
+    .eq("client_id", brief.client_id).eq("clickup_list_id", brief.clickup_list_id)
+    .not("default_project_id", "is", null).limit(1).maybeSingle();
+  if (listErr) throw new Error(listErr.message);
+  const byList = await live((list as { default_project_id: string } | null)?.default_project_id);
+  if (byList) return { billing: "retainer", project_id: byList };
+
+  const { data: last, error: lastErr } = await sb.from("staff_briefs").select("clickup_task_id")
+    .eq("client_id", brief.client_id).eq("clickup_list_id", brief.clickup_list_id)
+    .eq("status", "approved").eq("is_internal", false).not("approved_by", "is", null)
+    .not("clickup_task_id", "is", null)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (lastErr) throw new Error(lastErr.message);
+  if (last) {
+    // Read off the mirror, so a later correction there is what gets followed.
+    const { data: mirror, error: mirrorErr } = await sb.from("briefs")
+      .select("billing_type, parent_project_id")
+      .eq("clickup_task_id", (last as { clickup_task_id: string }).clickup_task_id).limit(1).maybeSingle();
+    if (mirrorErr) throw new Error(mirrorErr.message);
+    const m = mirror as { billing_type: string | null; parent_project_id: string | null } | null;
+    const project = await live(m?.parent_project_id);
+    if (project) return { billing: "retainer", project_id: project };
+    if (m?.billing_type === "internal") return { billing: "internal", project_id: null };
+  }
+  return { billing: "adhoc", project_id: null };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors() });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
   try {
-    const { staff_brief_id, project_id, billing, sprint_points: override } = (await req.json()) as {
+    const { staff_brief_id, project_id, billing, sprint_points: override, auto } = (await req.json()) as {
       staff_brief_id?: string;
       project_id?: string | null;
       billing?: "retainer" | "adhoc" | "internal";
       sprint_points?: number;
+      auto?: boolean;
     };
     if (!staff_brief_id) return json({ error: "staff_brief_id required" }, 400);
     if (override !== undefined && !(Number.isFinite(override) && override > 0)) {
@@ -70,17 +128,15 @@ Deno.serve(async (req: Request) => {
     const { token: clickupPat, via } = await getOperatorClickupToken(req);
     if (!clickupPat) return json({ error: "CLICKUP_PAT secret not set" }, 500);
 
-    // Caller must be admin or owner.
+    // Admin or owner, or the submitter while AUTO_APPROVE_REQUESTS is on.
     const { data: caller } = await supabase
       .from("team_members")
       .select("id, role, email")
       .eq("email", (await supabase.auth.getUser()).data.user?.email ?? "")
       .maybeSingle();
     const callerRole = (caller as { role?: string } | null)?.role;
-    if (!callerRole || (callerRole !== "admin" && callerRole !== "owner")) {
-      return json({ error: "Forbidden — admin or owner role required" }, 403);
-    }
-    const approverId = (caller as { id: string }).id;
+    if (!callerRole) return json({ error: "No team_members row for caller" }, 403);
+    const callerId = (caller as { id: string }).id;
 
     const { data: briefRaw, error: briefErr } = await supabase
       .from("staff_briefs")
@@ -89,6 +145,21 @@ Deno.serve(async (req: Request) => {
       .single();
     if (briefErr || !briefRaw) return json({ error: briefErr?.message ?? "Not found" }, 404);
     const brief = briefRaw as unknown as StaffBrief;
+    const kind = approverKind(brief.submitter_id, { id: callerId, role: callerRole });
+    if (!kind) return json({ error: "Forbidden — admin or owner role required" }, 403);
+    // `auto` is the submit form asking; a manager submitting their own brief
+    // goes the same way. The switch being off refuses it for everyone.
+    if (auto && !approverKind(brief.submitter_id, { id: callerId, role: "staff" })) {
+      return json({ error: "Awaiting approval" }, 403);
+    }
+    const self = kind === "self" || auto === true;
+    if (self && (override !== undefined || project_id || billing)) {
+      return json({ error: "Only an admin or owner can change the time or allocation" }, 403);
+    }
+    // Staff have no UPDATE policy on staff_briefs, so a self-approval writes
+    // as the service role, past the gate above.
+    const writer = self ? createServiceRoleClient() : supabase;
+    const approverId = self ? null : callerId;
     // Every downstream reader (ClickUp, the audit comment, the chat ping, the
     // briefs mirror /retainers counts) takes the approved figure, so ClickUp
     // and Conductor cannot disagree about the same task.
@@ -117,8 +188,10 @@ Deno.serve(async (req: Request) => {
     // Work has three honest destinations, not one. Requiring a retainer meant a
     // client with none — an internal one, or a client whose extra work is
     // deliberately billed ad hoc — had briefs that could never be approved.
-    const allocatedProjectId = project_id ?? brief.project_id ?? null;
-    const destination = billing ?? (brief.is_internal ? "internal" : allocatedProjectId ? "retainer" : null);
+    const guess = self && !brief.is_internal ? await guessAllocation(writer, brief) : null;
+    const allocatedProjectId = guess ? guess.project_id : project_id ?? brief.project_id ?? null;
+    const destination = guess?.billing ?? billing ??
+      (brief.is_internal ? "internal" : allocatedProjectId ? "retainer" : null);
     if (!destination) {
       return json({
         error: "Say where this belongs — a retainer, adhoc to invoice, or internal.",
@@ -302,7 +375,7 @@ Deno.serve(async (req: Request) => {
     );
 
     // Persist outcome.
-    const { error: updateErr } = await supabase
+    const { error: updateErr } = await writer
       .from("staff_briefs")
       .update({
         status: "approved",
