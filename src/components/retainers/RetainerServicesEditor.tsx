@@ -37,6 +37,7 @@ type Row = {
   occurrence_start_days: number[]; // per-occurrence start day-of-month (0 = auto)
   occurrence_due_days: number[]; // per-occurrence due day-of-month (0 = auto)
   roll_up_monthly: boolean; // one monthly task per person instead of per occurrence
+  is_ongoing: boolean; // one undated task, reused every month (0226)
   nameEdit?: string; // inline edit of the catalogue service name (undefined = unchanged)
 };
 
@@ -88,6 +89,7 @@ export function RetainerServicesEditor({ projectId }: { projectId: string }) {
           occurrence_start_days: s.occurrence_start_days ?? [],
           occurrence_due_days: s.occurrence_due_days ?? [],
           roll_up_monthly: s.roll_up_monthly ?? false,
+          is_ongoing: s.is_ongoing ?? false,
         })),
       );
       initedRef.current = projectId;
@@ -117,6 +119,7 @@ export function RetainerServicesEditor({ projectId }: { projectId: string }) {
         occurrence_start_days: [],
         occurrence_due_days: [],
         roll_up_monthly: false,
+        is_ongoing: false,
       },
     ]);
   }
@@ -196,6 +199,7 @@ export function RetainerServicesEditor({ projectId }: { projectId: string }) {
       occurrence_start_days: r.occurrence_start_days,
       occurrence_due_days: r.occurrence_due_days,
       roll_up_monthly: r.roll_up_monthly,
+      is_ongoing: r.is_ongoing,
     }));
     update.mutate(
       { projectId, services: payload, cleanupRemovedTasks: cleanupRemoved },
@@ -346,7 +350,24 @@ export function RetainerServicesEditor({ projectId }: { projectId: string }) {
                   })}
                 </div>
               </div>
-              {!r.is_live_eligible && Math.round(r.occurrences_per_month) > 1 && (
+              {!r.is_live_eligible && (
+                <label className="flex items-start gap-2 text-label-small text-m-on-surface">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={r.is_ongoing}
+                    onChange={(e) => patchRow(r.rowId, { is_ongoing: e.target.checked })}
+                  />
+                  <span>
+                    Ongoing, not scheduled
+                    <span className="block text-label-small text-m-on-surface-variant">
+                      One undated [Ongoing] task per person, made once and kept open. Time is logged against it
+                      every month. For admin routines Rize tracks, where a task per day adds nothing.
+                    </span>
+                  </span>
+                </label>
+              )}
+              {!r.is_live_eligible && !r.is_ongoing && Math.round(r.occurrences_per_month) > 1 && (
                 <label className="flex items-start gap-2 text-label-small text-m-on-surface">
                   <input
                     type="checkbox"
@@ -365,6 +386,7 @@ export function RetainerServicesEditor({ projectId }: { projectId: string }) {
                 </label>
               )}
               {!r.is_live_eligible &&
+                !r.is_ongoing &&
                 Math.round(r.occurrences_per_month) >= 1 &&
                 Math.round(r.occurrences_per_month) <= 20 && (
                   <div className="space-y-1.5">
