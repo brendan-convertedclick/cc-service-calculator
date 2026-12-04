@@ -188,6 +188,7 @@ type BriefIn = {
   sender_name?: string;
   gmail_thread_id?: string;
   waiting_on_client?: boolean;
+  billing_type?: "retainer" | "adhoc" | "internal";
 };
 
 /**
@@ -392,6 +393,8 @@ function buildServer(caller: Caller): McpServer {
         sender_name: z.string().max(200).optional().describe("The sender's display name from the email, so they are saved as a named sign-off contact"),
         gmail_thread_id: z.string().optional(),
         waiting_on_client: z.boolean().optional().describe("True when the brief has questions only the client can answer: the task starts in \"waiting on client\" where its list has that status"),
+
+        billing_type: z.enum(["retainer", "adhoc", "internal"]).optional().describe("How the work is billed: retainer (default, counts against the client's monthly hours), adhoc (quoted separately; the task name gets an [Ad Hoc] prefix) or internal (our own work, never billed)"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -410,7 +413,9 @@ function buildServer(caller: Caller): McpServer {
           }
           if (hit) {
             briefId = hit.id as string;
-            if (!hit.client_id) await sb.from("briefs").update({ client_id: a.client_id }).eq("id", briefId);
+            // Not yet briefed, so the client picked now wins over whatever an
+            // earlier attempt recorded: a wrong match must be correctable.
+            if (hit.client_id !== a.client_id) await sb.from("briefs").update({ client_id: a.client_id }).eq("id", briefId);
           }
         }
         if (!briefId) {
@@ -443,8 +448,9 @@ function buildServer(caller: Caller): McpServer {
           checklist_items: a.checklist_items ?? [],
           tags: a.tags ?? [],
           briefed_by_member_id: caller.memberId,
+          billing_type: a.billing_type ?? "retainer",
         };
-        type Created = { clickup_task_id: string; clickup_task_url: string };
+        type Created = { clickup_task_id: string; clickup_task_url: string; list_name?: string; client_name?: string };
         // A brief with open questions starts with the client, so nobody works
         // from a guess and the wait is counted as theirs (client_wait_ms).
         // Lists name their statuses freely: where this one has no such status
@@ -457,7 +463,10 @@ function buildServer(caller: Caller): McpServer {
           try {
             created = await callFn<Created>(caller, "create-quick-brief-task", { ...task, status: "waiting on client" });
             waiting = true;
-          } catch {
+          } catch (e) {
+            // Only a refused status is worth a retry; a refused list or client
+            // would be refused again.
+            if (/not in .*ClickUp folder/.test(e instanceof Error ? e.message : String(e))) throw e;
             created = await callFn<Created>(caller, "create-quick-brief-task", task);
           }
         } else {
