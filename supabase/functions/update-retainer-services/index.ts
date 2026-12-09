@@ -49,6 +49,7 @@ type ServiceInput = {
   occurrence_start_days?: number[];
   occurrence_due_days?: number[];
   roll_up_monthly?: boolean;
+  is_ongoing?: boolean;
 };
 
 // First day of the current month (UTC), as a YYYY-MM-DD string. Used to scope
@@ -71,8 +72,7 @@ async function deleteClickupTask(pat: string, taskId: string): Promise<void> {
 // the matching actuals so they stop surfacing in Conductor. The cascade on the
 // retainer_recurring_services delete handles the provisioned_tasks rows.
 async function cleanupRemovedServiceTasks(
-  // deno-lint-ignore no-explicit-any
-  sb: any,
+  sb: ReturnType<typeof createServiceRoleClient>,
   projectId: string,
   serviceIds: string[],
   pat: string,
@@ -204,6 +204,7 @@ Deno.serve(async (req: Request) => {
         occurrence_start_days: sanitizeDays(svc.occurrence_start_days),
         occurrence_due_days: sanitizeDays(svc.occurrence_due_days),
         roll_up_monthly: !!svc.roll_up_monthly,
+        is_ongoing: !!svc.is_ongoing,
       };
       if (svc.id && existingIds.has(svc.id)) {
         const { error } = await sb.from("retainer_recurring_services").update(row).eq("id", svc.id);

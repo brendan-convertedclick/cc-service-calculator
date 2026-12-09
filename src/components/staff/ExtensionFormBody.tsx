@@ -4,12 +4,12 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { callEdgeFn } from "@/lib/edge";
+import { selfApprove } from "@/lib/self-approve";
 import { errorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { ClientBudgetPanel } from "@/components/retainers/ClientBudgetPanel";
 import { TimePresetField } from "@/components/TimePresetField";
 import { hoursToPoints, pointsToHours } from "@/lib/sprint-points";
@@ -183,36 +183,18 @@ export function ExtensionFormBody() {
         .from("extension_requests")
         // @ts-expect-error extension_requests columns extended by migration 0094; shape varies by which fields are requested
         .insert(insertPayload)
-        .select("id, tier, status")
+        .select("id")
         .single();
       if (error) {
         toast.error(`Submit failed: ${error.message}`);
         return;
       }
-      // The database decided the tier (trigger on insert); follow the row, not the preview.
-      const row = inserted as unknown as { id: string; tier: "auto" | "admin" | "owner" };
-      if (row.tier === "auto") {
-        try {
-          await callEdgeFn("approve-extension-request", {
-            extension_request_id: row.id,
-          });
-        } catch (e) {
-          toast.error(`Auto-push failed (row saved): ${errorMessage(e)}`);
-          return;
-        }
-        toast.success("Auto-approved · ClickUp subtask created.");
-      } else {
-        toast.success(
-          row.tier === "admin"
-            ? "Submitted · awaiting admin approval."
-            : "Submitted · admin reviews first, then the owner signs off.",
-        );
-        // Fire-and-forget: ping the approver(s) in ClickUp chat + email. Never
-        // blocks the submit — the request is already saved either way.
-        callEdgeFn("notify-extension-request", {
-          extension_request_id: row.id,
-        }).catch(() => {});
-      }
+      const extension_request_id = (inserted as unknown as { id: string }).id;
+      await selfApprove(
+        () => callEdgeFn("approve-extension-request", { extension_request_id }),
+        "Approved. The ClickUp task is updated.",
+        () => callEdgeFn("notify-extension-request", { extension_request_id }),
+      );
       setExtraHours("");
       setReason("");
       setDueDate("");
@@ -328,36 +310,6 @@ export function ExtensionFormBody() {
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label>Tier preview</Label>
-          <div className="flex h-10 items-center gap-3 rounded-md border border-m-outline-variant bg-m-surface px-3">
-            {tierPreview ? (
-              <>
-                <Badge variant={tierBadgeVariant(tierPreview.tier)}>
-                  {tierPreview.tier}
-                </Badge>
-                {tierPreview.deltaPct !== null && (
-                  <span className="text-body-small text-m-on-surface">
-                    +{tierPreview.deltaPct}% points delta
-                  </span>
-                )}
-                {tierPreview.daysRequested !== null && (
-                  <span className="text-body-small text-m-on-surface">
-                    +{tierPreview.daysRequested} day{tierPreview.daysRequested === 1 ? "" : "s"}
-                  </span>
-                )}
-                <span className="text-label-small text-m-on-surface-variant">
-                  · {tierLabel(tierPreview.tier)}
-                </span>
-              </>
-            ) : (
-              <span className="text-body-small text-m-on-surface-variant">
-                Request extra points and/or a new due date to preview the tier.
-              </span>
-            )}
-          </div>
-        </div>
-
         <div className="flex items-center justify-end pt-2">
           <Button type="submit" disabled={!canSubmit} className="gap-2">
             <ArrowUpCircle className="h-4 w-4" />
@@ -367,16 +319,4 @@ export function ExtensionFormBody() {
       </div>
     </form>
   );
-}
-
-function tierBadgeVariant(tier: "auto" | "admin" | "owner") {
-  if (tier === "auto") return "success" as const;
-  if (tier === "admin") return "warning" as const;
-  return "destructive" as const;
-}
-
-function tierLabel(tier: "auto" | "admin" | "owner"): string {
-  if (tier === "auto") return "auto-approved on submit";
-  if (tier === "admin") return "admin approval required";
-  return "admin approval, then owner sign-off";
 }

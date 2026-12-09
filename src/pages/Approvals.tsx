@@ -124,6 +124,8 @@ export function Approvals() {
     loadBriefs();
     loadExts();
     loadRevs();
+    // Load once on mount; every later reload is asked for by name.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const approveBrief = (row: BriefJoined, choice: string | null) => {
@@ -260,7 +262,7 @@ export function Approvals() {
   }
 
   const pendingBriefs = briefs.filter((r) => r.status === "pending_approval");
-  const pendingExts = exts.filter((r) => r.status === "pending_admin");
+  const pendingExts = exts.filter(awaitingExt);
   const pendingRevs = revs.filter((r) => r.status === "pending_admin");
 
   return (
@@ -375,11 +377,11 @@ export function Approvals() {
               />
             ))
           )}
-          {exts.filter((r) => r.status !== "pending_admin").slice(0, 8).length > 0 && (
+          {exts.filter((r) => !awaitingExt(r)).slice(0, 8).length > 0 && (
             <RecentList
               title="Recent extension activity"
               items={exts
-                .filter((r) => r.status !== "pending_admin")
+                .filter((r) => !awaitingExt(r))
                 .slice(0, 8)
                 .map((r) => ({
                   id: r.id,
@@ -1051,6 +1053,11 @@ function extensionSubtitle(r: ExtensionRequestRow): string {
   }
   if (r.requested_due_date !== null) parts.push(`due → ${r.requested_due_date}`);
   return parts.join(" · ") || "—";
+}
+
+/** auto_approved only survives when its push to ClickUp failed, so it needs a person too. */
+function awaitingExt(r: { status: string }): boolean {
+  return r.status === "pending_admin" || r.status === "auto_approved";
 }
 
 function recentBadgeVariant(

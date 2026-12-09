@@ -56,7 +56,8 @@ type Target =
 
 /** Who owes the next decision, from `status` alone. Null = nothing to send. */
 function notifyTarget(row: ExtensionRow): Target | null {
-  if (row.status === "pending_admin") return { kind: "role", role: "admin", queuePage: "/approvals" };
+  // auto_approved only survives when the push to ClickUp failed: success makes it approved.
+  if (row.status === "pending_admin" || row.status === "auto_approved") return { kind: "role", role: "admin", queuePage: "/approvals" };
   if (row.status === "pending_owner") return { kind: "role", role: "owner", queuePage: "/escalations" };
   if (row.status === "needs_info" || row.status === "rejected") return { kind: "requester", queuePage: "/staff" };
   return null;

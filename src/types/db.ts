@@ -4651,6 +4651,7 @@ export type Database = {
           project_id: string
           recur_weekday: number | null
           roll_up_monthly: boolean
+          is_ongoing: boolean
           service_id: string
           task_description: string | null
         }
@@ -4671,6 +4672,7 @@ export type Database = {
           project_id: string
           recur_weekday?: number | null
           roll_up_monthly?: boolean
+          is_ongoing?: boolean
           service_id: string
           task_description?: string | null
         }
@@ -4691,6 +4693,7 @@ export type Database = {
           project_id?: string
           recur_weekday?: number | null
           roll_up_monthly?: boolean
+          is_ongoing?: boolean
           service_id?: string
           task_description?: string | null
         }

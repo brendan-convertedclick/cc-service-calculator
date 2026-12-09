@@ -8,8 +8,8 @@
 // Approves a revision request: creates a NEW ClickUp task in the same list
 // as the parent, with the same base name but the requested DFT/REV suffix
 // swapped in (or appended, if the parent name has none), cloning the
-// parent's assignees + custom field values. Always admin-tier — admin or
-// owner caller only.
+// parent's assignees + custom field values. Admin or owner caller, or the
+// requester themselves while AUTO_APPROVE_REQUESTS is on.
 //
 // A draft is never allowed to exist unlinked from the task it revises. Three
 // separate traces, cheapest-to-lose last:
@@ -24,7 +24,8 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { cors, json } from "../_shared/helpers.ts";
-import { createUserClient } from "../_shared/supabase-client.ts";
+import { createServiceRoleClient, createUserClient } from "../_shared/supabase-client.ts";
+import { approverKind } from "../_shared/extension-logic.ts";
 import { swapRevisionSuffix } from "../_shared/revision-logic.ts";
 import { cuFetch, PRIORITY_NORMAL } from "../_shared/clickup.ts";
 import { getOperatorClickupToken } from "../_shared/clickup-token.ts";
@@ -77,9 +78,6 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     const callerRole = (caller as { role?: string } | null)?.role;
     if (!callerRole) return json({ error: "No team_members row for caller" }, 403);
-    if (callerRole !== "admin" && callerRole !== "owner") {
-      return json({ error: "Admin or owner role required" }, 403);
-    }
 
     const { data: rowRaw, error: rowErr } = await supabase
       .from("revision_requests")
@@ -88,6 +86,15 @@ Deno.serve(async (req: Request) => {
       .single();
     if (rowErr || !rowRaw) return json({ error: rowErr?.message ?? "Not found" }, 404);
     const row = rowRaw as unknown as RevisionRow;
+    const callerId = (caller as { id: string }).id;
+    const kind = approverKind(row.requester_id, { id: callerId, role: callerRole });
+    if (!kind) return json({ error: "Admin or owner role required" }, 403);
+    if (kind === "self" && override !== undefined) {
+      return json({ error: "Only an admin or owner can change the time" }, 403);
+    }
+    // Staff have no UPDATE policy here, so a self-approval writes as the
+    // service role, past the gate above.
+    const writer = kind === "manager" ? supabase : createServiceRoleClient();
     // Null only on requests from before revisions carried a time (0199).
     const points = override ?? row.sprint_points;
     // `changed` drives the "you asked for" wording, so it needs an ask to
@@ -219,7 +226,7 @@ Deno.serve(async (req: Request) => {
       // orphaning this task and creating another. supabase-js reports a
       // no-op success when RLS filters every row, so a zero-row result here
       // is fatal — without the id the retry would create a duplicate draft.
-      const { data: stamped, error: stampErr } = await supabase
+      const { data: stamped, error: stampErr } = await writer
         .from("revision_requests")
         .update({ clickup_new_task_id: created.id, clickup_new_task_url: created.url })
         .eq("id", row.id)
@@ -294,11 +301,11 @@ Deno.serve(async (req: Request) => {
       }),
     });
 
-    const { error: updateErr } = await supabase
+    const { error: updateErr } = await writer
       .from("revision_requests")
       .update({
         status: "approved",
-        approver_id: (caller as { id: string }).id,
+        approver_id: kind === "manager" ? callerId : null,
         approved_at: new Date().toISOString(),
         clickup_new_task_id: created.id,
         clickup_new_task_url: created.url,

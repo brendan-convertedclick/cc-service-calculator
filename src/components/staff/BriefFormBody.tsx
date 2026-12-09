@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { callEdgeFn } from "@/lib/edge";
+import { selfApprove } from "@/lib/self-approve";
 import { errorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -133,10 +134,12 @@ export function BriefFormBody({
         toast.error(`Submit failed: ${error.message}`);
         return;
       }
-      toast.success(editing ? "Brief resubmitted for approval." : "Brief submitted for approval.");
-      // Fire-and-forget: ping admins in ClickUp chat + email. Never blocks
-      // the submit — the request is already saved either way.
-      callEdgeFn("notify-staff-brief", { staff_brief_id: (saved as { id: string }).id }).catch(() => {});
+      const staff_brief_id = (saved as { id: string }).id;
+      await selfApprove(
+        () => callEdgeFn<{ warning?: string }>("approve-staff-brief", { staff_brief_id, auto: true }),
+        "Approved. The ClickUp task is created.",
+        () => callEdgeFn("notify-staff-brief", { staff_brief_id }),
+      );
       if (editing) return onDone?.();
       setTaskName("");
       setHours("0.25");
@@ -203,7 +206,7 @@ export function BriefFormBody({
           id="brief-workflow"
           value={systemId}
           onValueChange={setSystemId}
-          hint="Optional — its process steps become the ClickUp task's checklist when this brief is approved."
+          hint="Optional — its process steps become the ClickUp task's checklist when you submit."
         />
 
         <div className="space-y-2">
@@ -240,7 +243,7 @@ export function BriefFormBody({
         <div className="flex items-center justify-end pt-2">
           <Button type="submit" disabled={!canSubmit} className="gap-2">
             <Send className="h-4 w-4" />
-            {submitting ? "Submitting…" : editing ? "Resubmit for approval" : "Submit for approval"}
+            {submitting ? "Submitting…" : editing ? "Resubmit" : "Submit"}
           </Button>
         </div>
       </div>

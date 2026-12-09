@@ -10,6 +10,7 @@ import { Login } from "@/pages/Login";
 import { StitchSignIn } from "@/pages/StitchSignIn";
 import { SignoffsStitchSignIn } from "@/pages/SignoffsStitchSignIn";
 import { OAuthConsent } from "@/pages/OAuthConsent";
+import { useReloadOnNewBuild } from "@/lib/stale-build";
 // Lazy like every other page: a client opening /review/:token must not
 // download the staff dashboard and brief form before their own page renders.
 const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
@@ -213,6 +214,7 @@ function RouteFallback() {
 }
 
 export default function App() {
+  useReloadOnNewBuild();
   return (
     <AuthProvider>
       <Suspense fallback={<RouteFallback />}>

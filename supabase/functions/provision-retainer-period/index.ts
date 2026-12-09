@@ -241,6 +241,7 @@ Deno.serve(async (req: Request) => {
       roll_up_monthly: boolean | null;
       recur_weekday: number | null;
       content_month_offset: number | null;
+      is_ongoing: boolean | null;
     }>) {
       // Shared mode: when a service has per-occurrence labels (e.g. one task per
       // website), every listed assignee sits on the SAME labelled tasks (doer +
@@ -265,6 +266,58 @@ Deno.serve(async (req: Request) => {
           .eq("id", assigneeId)
           .single();
         if (!member) continue;
+
+        // Ongoing (0226): one undated task, made once and reused every month.
+        // Checked before the per-period logic so force/rename never trash or
+        // re-date it: it carries every month's tracked time.
+        if (svc.is_ongoing) {
+          const { data: prior } = await sb
+            .from("provisioned_tasks")
+            .select("clickup_task_ids")
+            .eq("recurring_service_id", svc.id)
+            .eq("assignee_id", assigneeId)
+            .eq("mode", "ongoing");
+          // A month that already has its dated tasks keeps them (they hold
+          // that month's time); the ongoing task starts the month after.
+          const { data: datedThisMonth } = await sb
+            .from("provisioned_tasks")
+            .select("id")
+            .eq("recurring_service_id", svc.id)
+            .eq("assignee_id", assigneeId)
+            .eq("period_start", isoDate(periodStart))
+            .maybeSingle();
+          if (datedThisMonth || (prior ?? []).some((r) => ((r as { clickup_task_ids: string[] | null }).clickup_task_ids ?? []).length)) {
+            reused += 1;
+            continue;
+          }
+          const clickupId = (member as { clickup_user_id: number | null }).clickup_user_id;
+          const id = await createClickupTask(clickupPat, project.clickup_list_id!, {
+            name: `[Ongoing] ${(svc.occurrence_labels ?? []).find((l) => l?.trim())?.trim() ??
+              serviceNameById.get(svc.service_id) ?? "Service"}`,
+            description: svc.task_description?.trim() ||
+              "Ongoing task: log time here every time you do this. It stays open; nothing is scheduled.",
+            assigneeIds: sharedMode ? sharedClickupIds : clickupId ? [clickupId] : [],
+            timeEstimateMs: 0,
+            parent: project.clickup_parent_task_id ?? undefined,
+            customFields: buildCustomFields(svc.service_id, periodStart.getTime()),
+          });
+          if (!id) {
+            failed.push({ service_id: svc.id, assignee_id: assigneeId, reason: "ClickUp did not create the ongoing task" });
+            continue;
+          }
+          await sb.from("provisioned_tasks").insert({
+            project_id,
+            recurring_service_id: svc.id,
+            assignee_id: assigneeId,
+            period_start: isoDate(periodStart),
+            period_end: isoDate(periodEnd),
+            mode: "ongoing",
+            clickup_task_ids: [id],
+          });
+          created += 1;
+          continue;
+        }
+
         const mode =
           (member as { tracking_mode?: string }).tracking_mode === "live" && svc.is_live_eligible
             ? "live"

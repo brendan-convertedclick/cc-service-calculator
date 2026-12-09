@@ -21,6 +21,7 @@ export type RetainerRecurringServiceRow = {
   occurrence_start_days: number[] | null;
   occurrence_due_days: number[] | null;
   roll_up_monthly: boolean;
+  is_ongoing: boolean;
   created_at: string;
 };
 
@@ -42,6 +43,7 @@ export type RetainerServiceInput = {
   occurrence_start_days?: number[];
   occurrence_due_days?: number[];
   roll_up_monthly?: boolean;
+  is_ongoing?: boolean;
 };
 
 export function useRetainerServices(projectId: string | undefined) {
