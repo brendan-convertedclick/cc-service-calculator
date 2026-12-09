@@ -188,6 +188,7 @@ type BriefIn = {
   sender_name?: string;
   gmail_thread_id?: string;
   waiting_on_client?: boolean;
+  billing_type?: "retainer" | "adhoc" | "internal";
 };
 
 /**
@@ -392,6 +393,7 @@ function buildServer(caller: Caller): McpServer {
         sender_name: z.string().max(200).optional().describe("The sender's display name from the email, so they are saved as a named sign-off contact"),
         gmail_thread_id: z.string().optional(),
         waiting_on_client: z.boolean().optional().describe("True when the brief has questions only the client can answer: the task starts in \"waiting on client\" where its list has that status"),
+        billing_type: z.enum(["retainer", "adhoc", "internal"]).optional().describe("Omitted = retainer. adhoc files the task in the client's ad hoc list and prefixes its name [Ad Hoc]"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -443,6 +445,7 @@ function buildServer(caller: Caller): McpServer {
           checklist_items: a.checklist_items ?? [],
           tags: a.tags ?? [],
           briefed_by_member_id: caller.memberId,
+          billing_type: a.billing_type ?? "retainer",
         };
         type Created = { clickup_task_id: string; clickup_task_url: string };
         // A brief with open questions starts with the client, so nobody works
