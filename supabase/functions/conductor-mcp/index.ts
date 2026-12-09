@@ -393,8 +393,7 @@ function buildServer(caller: Caller): McpServer {
         sender_name: z.string().max(200).optional().describe("The sender's display name from the email, so they are saved as a named sign-off contact"),
         gmail_thread_id: z.string().optional(),
         waiting_on_client: z.boolean().optional().describe("True when the brief has questions only the client can answer: the task starts in \"waiting on client\" where its list has that status"),
-
-        billing_type: z.enum(["retainer", "adhoc", "internal"]).optional().describe("How the work is billed: retainer (default, counts against the client's monthly hours), adhoc (quoted separately; the task name gets an [Ad Hoc] prefix) or internal (our own work, never billed)"),
+        billing_type: z.enum(["retainer", "adhoc", "internal"]).optional().describe("How the work is billed: retainer (default, counts against the client's monthly hours), adhoc (quoted separately; filed in the client's ad hoc list, name prefixed [Ad Hoc]) or internal (our own work, never billed)"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },

@@ -78,28 +78,30 @@ Deno.serve(async (req: Request) => {
     // wrongly (a Trellidor email filed under Converted Click, 2026-11-30)
     // landed in the wrong client's list with nobody told. A list from another
     // folder means the client and the list disagree: refuse and say so.
-    const requestedList = b.list_id ? lists.find((l) => l.id === b.list_id) : undefined;
-    if (b.list_id && !requestedList) {
+    const pickedList = b.list_id ? lists.find((l) => l.id === b.list_id) : undefined;
+    if (b.list_id && !pickedList) {
       return json({
         error: `That list is not in ${client.name}'s ClickUp folder. The brief is filed under ${client.name}; pick one of its lists (${lists.map((l) => l.name).join(", ")}) or change the client.`,
       }, 400);
     }
+    // Ad hoc work is invoiced from the client's ad hoc list, so it goes there
+    // whatever list was picked (when the folder has one).
+    const adhocList = b.billing_type === "adhoc" ? lists.find((l) => /ad[\s-]?hoc/i.test(l.name)) : undefined;
+    const requestedList = adhocList ?? pickedList;
     const list = requestedList ?? lists.find((l) => /project/i.test(l.name)) ?? lists[0];
 
     // Resolve assignee → clickup_user_id (+ name for the audit note).
     let assigneeClickupId: number | null = null;
     let assigneeName: string | null = null;
-    let assigneeEmail: string | null = null;
     if (b.assignee_member_id) {
       const { data: m } = await sb
         .from("team_members")
-        .select("clickup_user_id, full_name, email")
+        .select("clickup_user_id, full_name")
         .eq("id", b.assignee_member_id)
         .maybeSingle();
-      const member = m as { clickup_user_id: number | null; full_name: string | null; email: string | null } | null;
+      const member = m as { clickup_user_id: number | null; full_name: string | null } | null;
       assigneeClickupId = member?.clickup_user_id ?? null;
       assigneeName = member?.full_name ?? null;
-      assigneeEmail = member?.email ?? null;
     }
 
     // Resolve who is briefing. Interim attribution: ClickUp's native "assigned
