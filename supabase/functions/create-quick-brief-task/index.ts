@@ -73,25 +73,35 @@ Deno.serve(async (req: Request) => {
     if (!listsRes.ok) return json({ error: `ClickUp lists ${listsRes.status}: ${await listsRes.text()}` }, 502);
     const lists = ((await listsRes.json()).lists ?? []) as Array<{ id: string; name: string }>;
     if (lists.length === 0) return json({ error: `Client ${client.name} folder has no lists.` }, 400);
-    // Prefer an explicit list_id if it belongs to this folder's lists; otherwise
-    // fall back to the existing auto-pick (a "projects" list, else the first).
-    const requestedList = b.list_id ? lists.find((l) => l.id === b.list_id) : undefined;
+    // An explicit list_id must belong to this client's folder. It used to fall
+    // back silently to the auto-pick, so a brief whose client was matched
+    // wrongly (a Trellidor email filed under Converted Click, 2026-11-30)
+    // landed in the wrong client's list with nobody told. A list from another
+    // folder means the client and the list disagree: refuse and say so.
+    const pickedList = b.list_id ? lists.find((l) => l.id === b.list_id) : undefined;
+    if (b.list_id && !pickedList) {
+      return json({
+        error: `That list is not in ${client.name}'s ClickUp folder. The brief is filed under ${client.name}; pick one of its lists (${lists.map((l) => l.name).join(", ")}) or change the client.`,
+      }, 400);
+    }
+    // Ad hoc work is invoiced from the client's ad hoc list, so it goes there
+    // whatever list was picked (when the folder has one).
+    const adhocList = b.billing_type === "adhoc" ? lists.find((l) => /ad[\s-]?hoc/i.test(l.name)) : undefined;
+    const requestedList = adhocList ?? pickedList;
     const list = requestedList ?? lists.find((l) => /project/i.test(l.name)) ?? lists[0];
 
     // Resolve assignee → clickup_user_id (+ name for the audit note).
     let assigneeClickupId: number | null = null;
     let assigneeName: string | null = null;
-    let assigneeEmail: string | null = null;
     if (b.assignee_member_id) {
       const { data: m } = await sb
         .from("team_members")
-        .select("clickup_user_id, full_name, email")
+        .select("clickup_user_id, full_name")
         .eq("id", b.assignee_member_id)
         .maybeSingle();
-      const member = m as { clickup_user_id: number | null; full_name: string | null; email: string | null } | null;
+      const member = m as { clickup_user_id: number | null; full_name: string | null } | null;
       assigneeClickupId = member?.clickup_user_id ?? null;
       assigneeName = member?.full_name ?? null;
-      assigneeEmail = member?.email ?? null;
     }
 
     // Resolve who is briefing. Interim attribution: ClickUp's native "assigned
@@ -325,7 +335,7 @@ Deno.serve(async (req: Request) => {
       console.error(`[create-quick-brief-task] audit note insert threw for brief ${brief.id}: ${noteEx instanceof Error ? noteEx.message : String(noteEx)}`);
     }
 
-    return json({ clickup_task_id: created.id, clickup_task_url: created.url, via });
+    return json({ clickup_task_id: created.id, clickup_task_url: created.url, via, list_name: list.name, client_name: client.name });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
   }
